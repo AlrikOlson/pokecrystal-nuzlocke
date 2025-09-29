@@ -1777,6 +1777,7 @@ DepositPokemon:
 	ld [wPokemonWithdrawDepositParameter], a
 	predef SendGetMonIntoFromBox
 	jr c, .BoxFull
+
 	xor a ; REMOVE_PARTY
 	ld [wPokemonWithdrawDepositParameter], a
 	farcall RemoveMonFromPartyOrBox
@@ -1822,6 +1823,7 @@ TryWithdrawPokemon:
 	ld hl, wBillsPC_ScrollPosition
 	add [hl]
 	ld [wCurPartyMon], a
+
 	ld a, BANK(sBoxMonNicknames)
 	call OpenSRAM
 	ld a, [wCurPartyMon]

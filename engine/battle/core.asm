@@ -2664,6 +2664,22 @@ UpdateFaintedPlayerMon:
 	ld [hl], a
 	ld [wBattleMonStatus], a
 	call UpdateBattleMonInParty
+
+	; Nuzlocke mode: Set fallen flag if enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .skip_fallen_flag
+
+	; Set the fallen flag bit in the Pokémon's caught location byte
+	ld a, [wCurBattleMon]
+	ld hl, wPartyMon1CaughtLocation
+	ld bc, PARTYMON_STRUCT_LENGTH
+	call AddNTimes
+	ld a, [hl]
+	or CAUGHT_FALLEN_MASK ; Set bit 7
+	ld [hl], a
+
+.skip_fallen_flag:
 	ld c, HAPPINESS_FAINTED
 	; If TheirLevel > (YourLevel + 30), use a different parameter
 	ld a, [wBattleMonLevel]
@@ -8206,6 +8222,7 @@ InitEnemyWildmon:
 	hlcoord 12, 0
 	lb bc, 7, 7
 	predef PlaceGraphic
+	call CheckAndSetNuzlockeEncounter
 	ret
 
 FillEnemyMovesFromMoveIndicesBuffer: ; unreferenced
@@ -9144,4 +9161,102 @@ BattleStartMessage:
 	ld c, $2 ; start
 	farcall Mobile_PrintOpponentBattleMessage
 
+	ret
+
+CheckAndSetNuzlockeEncounter:
+; Called when starting a wild battle
+; Sets the encounter flag and stores the species if this is the first encounter on this route
+	; Check if Nuzlocke mode is enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	ret z ; Nuzlocke mode not enabled
+
+	; Get current map ID
+	ld a, [wMapGroup]
+	ld b, a
+	ld a, [wMapNumber]
+	ld c, a
+	call GetMapSceneID ; This gets the unique map ID in 'c'
+
+	; Calculate byte offset (map_id / 8)
+	ld a, c
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	; Get bit position (map_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Check if already encountered on this map
+	ld a, BANK(sNuzlockeEncounterFlags)
+	call OpenSRAM
+	ld hl, sNuzlockeEncounterFlags
+	add hl, de
+	ld a, [hl]
+	ld d, a ; Save current flags
+
+	; Create bit mask
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_mask
+.shift_loop
+	add a, a
+	dec b
+	jr nz, .shift_loop
+.got_mask
+
+	; Check if bit is already set
+	and d
+	jr nz, .already_encountered ; bit is set, not first encounter
+
+	; This is the first encounter! Set the flag
+	ld a, 1
+	ld b, a
+	ld a, c
+	and %00000111
+	ld c, a
+	ld a, b
+	inc c
+	dec c
+	jr z, .got_mask2
+.shift_loop2
+	add a, a
+	dec c
+	jr nz, .shift_loop2
+.got_mask2
+
+	; Set the bit
+	or d
+	ld [hl], a
+
+	; Now store the species in sNuzlockeFirstEncounter (only for first 128 maps)
+	ld a, [wMapNumber]
+	ld c, a
+	ld a, [wMapGroup]
+	ld b, a
+	call GetMapSceneID ; Get map ID again in 'c'
+	ld a, c
+	cp 128
+	jr nc, .skip_species_store ; Skip if map ID >= 128
+	ld e, c
+	ld d, 0
+	ld hl, sNuzlockeFirstEncounter
+	add hl, de
+	ld a, [wCurPartySpecies]
+	ld [hl], a ; Store the species for this route
+.skip_species_store:
+
+	call CloseSRAM
+
+	; TODO: Add "First encounter on this route!" message
+	ret
+
+.already_encountered
+	call CloseSRAM
 	ret

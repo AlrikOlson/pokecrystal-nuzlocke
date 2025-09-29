@@ -23,6 +23,21 @@ HealParty:
 	ret
 
 HealPartyMon:
+	; Nuzlocke mode: Check if Pokemon has fallen flag
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .proceed_heal
+
+	; Check fallen flag bit in caught location byte
+	ld a, [wCurPartyMon]
+	ld hl, wPartyMon1CaughtLocation
+	ld bc, PARTYMON_STRUCT_LENGTH
+	call AddNTimes
+	ld a, [hl]
+	and CAUGHT_FALLEN_MASK
+	ret nz ; Skip healing if fallen flag is set
+
+.proceed_heal:
 	ld a, MON_SPECIES
 	call GetPartyParamLocation
 	ld d, h

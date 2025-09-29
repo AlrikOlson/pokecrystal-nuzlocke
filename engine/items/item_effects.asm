@@ -215,6 +215,110 @@ PokeBallEffect:
 	dec a
 	jp nz, UseBallInTrainerBattle
 
+	; Nuzlocke mode: Check if already caught on this map
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .skip_nuzlocke_check
+
+	; Get current map ID
+	ld a, [wMapGroup]
+	ld b, a
+	ld a, [wMapNumber]
+	ld c, a
+
+	; Calculate byte and bit position for this map
+	; Map ID = (group << 8) | number, we'll use just the map number for simplicity
+	ld a, c
+	ld c, a
+	and %11111000 ; get byte index (map_id / 8)
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	; Get bit position (map_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Check if already caught on this map
+	ld a, BANK(sNuzlockeEncounterFlags)
+	call OpenSRAM
+	ld hl, sNuzlockeEncounterFlags
+	add hl, de
+	ld a, [hl]
+	ld c, a
+	call CloseSRAM
+
+	; Create bit mask
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_mask
+.shift_loop
+	add a, a
+	dec b
+	jr nz, .shift_loop
+.got_mask
+
+	; Check if bit is set
+	and c
+	jr z, .skip_nuzlocke_check ; bit not set, first encounter
+
+	; Encounter flag is set - you already had your chance!
+	; Show appropriate error message
+	push bc
+	push de
+
+	; Get the first encountered species for this route to show appropriate message
+	ld a, [wMapNumber]
+	ld c, a
+	ld a, [wMapGroup]
+	ld b, a
+	call GetMapSceneID ; Get map ID in 'c'
+	ld a, c
+	cp 128
+	jr nc, .generic_already_encountered ; Skip check if map ID >= 128
+	ld e, c
+	ld d, 0
+
+	ld a, BANK(sNuzlockeFirstEncounter)
+	call OpenSRAM
+	ld hl, sNuzlockeFirstEncounter
+	add hl, de
+	ld a, [hl] ; Get first encountered species
+	ld b, a
+	call CloseSRAM
+
+	; Compare with current species to determine message
+	ld a, [wEnemyMonSpecies]
+	cp b
+	jr z, .same_species_message
+
+	; Different species - show wrong species message
+	ld hl, WrongSpeciesText
+	jr .show_message
+
+.same_species_message:
+	; Same species but already encountered - show already had chance message
+	ld hl, AlreadyHadChanceText
+	jr .show_message
+
+.generic_already_encountered:
+	; For high map IDs, show generic message
+	ld hl, AlreadyHadChanceText
+
+.show_message:
+	call PrintText
+	; Item wasn't used - don't consume turn
+	ld a, $2
+	ld [wItemEffectSucceeded], a
+	pop de
+	pop bc
+	ret
+
+.skip_nuzlocke_check:
 	ld a, [wPartyCount]
 	cp PARTY_LENGTH
 	jr nz, .room_in_party
@@ -2920,3 +3024,15 @@ GetMthMoveOfCurrentMon:
 	ld b, 0
 	add hl, bc
 	ret
+
+AlreadyCaughtHereText:
+	text_far _AlreadyCaughtHereText
+	text_end
+
+WrongSpeciesText:
+	text_far _WrongSpeciesText
+	text_end
+
+AlreadyHadChanceText:
+	text_far _AlreadyHadChanceText
+	text_end

@@ -100,6 +100,15 @@ sGameDataEnd::
 
 sChecksum:: dw
 
+; Nuzlocke mode: track which routes have had encounters (256 bits = 32 bytes for 256 maps)
+sNuzlockeEncounterFlags:: ds 32
+
+; Nuzlocke mode: track the first encountered species on each route (1 byte per map = 128 bytes for first 128 maps)
+sNuzlockeFirstEncounter:: ds 128
+
+; Dupes clause: track which species have been caught (251 bits = 32 bytes for 251 Pokémon)
+sCaughtSpeciesFlags:: ds 32
+
 sCheckValue2:: db ; loaded with SAVE_CHECK_VALUE_2, used to check save corruption
 
 

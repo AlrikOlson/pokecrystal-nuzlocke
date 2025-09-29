@@ -7,8 +7,10 @@
 	const OPT_PRINT         ; 4
 	const OPT_MENU_ACCOUNT  ; 5
 	const OPT_FRAME         ; 6
-	const OPT_CANCEL        ; 7
-DEF NUM_OPTIONS EQU const_value ; 8
+	const OPT_NUZLOCKE      ; 7
+	const OPT_DUPES_CLAUSE  ; 8
+	const OPT_CANCEL        ; 9
+DEF NUM_OPTIONS EQU const_value ; 10
 
 _Option:
 ; BUG: Options menu fails to clear joypad state on initialization (see docs/bugs_and_glitches.md)
@@ -75,20 +77,15 @@ _Option:
 	ret
 
 StringOptions:
-	db "TEXT SPEED<LF>"
-	db "        :<LF>"
-	db "BATTLE SCENE<LF>"
-	db "        :<LF>"
-	db "BATTLE STYLE<LF>"
-	db "        :<LF>"
-	db "SOUND<LF>"
-	db "        :<LF>"
-	db "PRINT<LF>"
-	db "        :<LF>"
-	db "MENU ACCOUNT<LF>"
-	db "        :<LF>"
-	db "FRAME<LF>"
-	db "        :TYPE<LF>"
+	db "TEXT SPEED  :<LF>"
+	db "BATTLE SCENE:<LF>"
+	db "BATTLE STYLE:<LF>"
+	db "SOUND       :<LF>"
+	db "PRINT       :<LF>"
+	db "MENU ACCOUNT:<LF>"
+	db "FRAME       :TYPE<LF>"
+	db "NUZLOCKE    :<LF>"
+	db "DUPES CLAUSE:<LF>"
 	db "CANCEL@"
 
 GetOptionPointer:
@@ -103,6 +100,8 @@ GetOptionPointer:
 	dw Options_Print
 	dw Options_MenuAccount
 	dw Options_Frame
+	dw Options_Nuzlocke
+	dw Options_DupesClause
 	dw Options_Cancel
 
 	const_def
@@ -152,7 +151,7 @@ Options_TextSpeed:
 	ld e, [hl]
 	inc hl
 	ld d, [hl]
-	hlcoord 11, 3
+	hlcoord 14, 2
 	call PlaceString
 	and a
 	ret
@@ -222,7 +221,7 @@ Options_BattleScene:
 	ld de, .Off
 
 .Display:
-	hlcoord 11, 5
+	hlcoord 14, 3
 	call PlaceString
 	and a
 	ret
@@ -260,7 +259,7 @@ Options_BattleStyle:
 	ld de, .Set
 
 .Display:
-	hlcoord 11, 7
+	hlcoord 14, 4
 	call PlaceString
 	and a
 	ret
@@ -305,7 +304,7 @@ Options_Sound:
 	ld de, .Stereo
 
 .Display:
-	hlcoord 11, 9
+	hlcoord 14, 5
 	call PlaceString
 	and a
 	ret
@@ -359,7 +358,7 @@ Options_Print:
 	ld e, [hl]
 	inc hl
 	ld d, [hl]
-	hlcoord 11, 11
+	hlcoord 14, 6
 	call PlaceString
 	and a
 	ret
@@ -445,13 +444,101 @@ Options_MenuAccount:
 	ld de, .On
 
 .Display:
-	hlcoord 11, 13
+	hlcoord 14, 7
 	call PlaceString
 	and a
 	ret
 
 .Off: db "OFF@"
 .On:  db "ON @"
+
+Options_Nuzlocke:
+	ld hl, wOptions2
+	ldh a, [hJoyPressed]
+	bit B_PAD_LEFT, a
+	jr nz, .LeftPressed2
+	bit B_PAD_RIGHT, a
+	jr z, .NonePressed2
+	bit NUZLOCKE_MODE_F, [hl]
+	jr nz, .ToggleOff2
+	jr .ToggleOn2
+
+.LeftPressed2:
+	bit NUZLOCKE_MODE_F, [hl]
+	jr z, .ToggleOn2
+	jr .ToggleOff2
+
+.NonePressed2:
+	bit NUZLOCKE_MODE_F, [hl]
+	jr nz, .ToggleOn2
+
+.ToggleOff2:
+	res NUZLOCKE_MODE_F, [hl]
+	ld de, .Off2
+	jr .Display2
+
+.ToggleOn2:
+	set NUZLOCKE_MODE_F, [hl]
+	ld de, .On2
+
+.Display2:
+	hlcoord 14, 9
+	call PlaceString
+	and a
+	ret
+
+.Off2: db "OFF@"
+.On2:  db "ON @"
+
+Options_DupesClause:
+	; Only available when Nuzlocke mode is on
+	ld hl, wOptions2
+	bit NUZLOCKE_MODE_F, [hl] ; Check if Nuzlocke is enabled
+	jr z, .nuzlocke_disabled
+
+	ldh a, [hJoyPressed]
+	bit B_PAD_LEFT, a
+	jr nz, .LeftPressed3
+	bit B_PAD_RIGHT, a
+	jr z, .NonePressed3
+	bit DUPES_CLAUSE_F, [hl]
+	jr nz, .ToggleOff3
+	jr .ToggleOn3
+
+.LeftPressed3:
+	bit DUPES_CLAUSE_F, [hl]
+	jr z, .ToggleOn3
+	jr .ToggleOff3
+
+.NonePressed3:
+	bit DUPES_CLAUSE_F, [hl]
+	jr nz, .ToggleOn3
+
+.ToggleOff3:
+	res DUPES_CLAUSE_F, [hl]
+	ld de, .Off3
+	jr .Display3
+
+.ToggleOn3:
+	set DUPES_CLAUSE_F, [hl]
+	ld de, .On3
+
+.Display3:
+	hlcoord 14, 10
+	call PlaceString
+	and a
+	ret
+
+.nuzlocke_disabled:
+	ld de, .Disabled
+	hlcoord 14, 10
+	call PlaceString
+	and a
+	ret
+
+.Off3: db "OFF@"
+.On3:  db "ON @"
+.Disabled: db "---@"
 
 Options_Frame:
 	ld hl, wTextboxFrame
@@ -477,7 +564,7 @@ Options_Frame:
 	ld [hl], a
 UpdateFrame:
 	ld a, [wTextboxFrame]
-	hlcoord 16, 15 ; where on the screen the number is drawn
+	hlcoord 16, 8 ; where on the screen the number is drawn
 	add "1"
 	ld [hl], a
 	call LoadFontsExtra
@@ -508,15 +595,10 @@ OptionsControl:
 .DownPressed:
 	ld a, [hl]
 	cp OPT_CANCEL ; maximum option index
-	jr nz, .CheckMenuAccount
+	jr nz, .Increase
 	ld [hl], OPT_TEXT_SPEED ; first option
 	scf
 	ret
-
-.CheckMenuAccount: ; I have no idea why this exists...
-	cp OPT_MENU_ACCOUNT
-	jr nz, .Increase
-	ld [hl], OPT_MENU_ACCOUNT
 
 .Increase:
 	inc [hl]
@@ -525,18 +607,11 @@ OptionsControl:
 
 .UpPressed:
 	ld a, [hl]
-
-; Another thing where I'm not sure why it exists
-	cp OPT_FRAME
-	jr nz, .NotFrame
-	ld [hl], OPT_MENU_ACCOUNT
-	scf
-	ret
-
-.NotFrame:
 	and a ; OPT_TEXT_SPEED, minimum option index
 	jr nz, .Decrease
-	ld [hl], NUM_OPTIONS ; decrements to OPT_CANCEL, maximum option index
+	ld [hl], OPT_CANCEL ; wrap to bottom
+	scf
+	ret
 
 .Decrease:
 	dec [hl]
@@ -553,7 +628,7 @@ Options_UpdateCursorPosition:
 	dec c
 	jr nz, .loop
 	hlcoord 1, 2
-	ld bc, 2 * SCREEN_WIDTH
+	ld bc, SCREEN_WIDTH
 	ld a, [wJumptableIndex]
 	call AddNTimes
 	ld [hl], "▶"

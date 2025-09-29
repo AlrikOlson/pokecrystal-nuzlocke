@@ -340,9 +340,177 @@ ChooseWildEncounter:
 	ld a, b
 	ld [wTempWildMonSpecies], a
 
+	; Check for dupes clause
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jp z, .startwildbattle
+	bit DUPES_CLAUSE_F, a
+	jp z, .startwildbattle
+
+	; Check if this species has been caught before
+	ld a, [wTempWildMonSpecies]
+	dec a ; Species are 1-indexed, we need 0-indexed
+	ld c, a
+	and %11111000 ; get byte index (species_id / 8)
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	; Get bit position (species_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Check if species caught flag is set
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	add hl, de
+
+	; Create bit mask
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_dupe_mask
+.shift_dupe_loop
+	add a, a
+	dec b
+	jr nz, .shift_dupe_loop
+.got_dupe_mask
+
+	; Check the bit
+	and [hl]
+	push af
+	call CloseSRAM
+	pop af
+	jp z, .startwildbattle ; Species not caught yet
+
+	; Species already caught, try to reroll up to 5 times
+	ld c, 5 ; Maximum reroll attempts
+.reroll_loop
+	push bc
+	push hl
+
+	; Display message that we're skipping a duplicate
+	ld hl, DuplicateEncounterText
+	call PrintText
+
+	; Generate a new random encounter
+	call LoadWildMonDataPointer
+	jp nc, .reroll_failed
+	inc hl
+	inc hl
+	inc hl
+	call CheckOnWater
+	ld de, WaterMonProbTable
+	jr z, .reroll_watermon
+	inc hl
+	inc hl
+	ld a, [wTimeOfDay]
+	ld bc, NUM_GRASSMON * 2
+	call AddNTimes
+	ld de, GrassMonProbTable
+
+.reroll_watermon
+	push hl
+.reroll_randomloop
+	call Random
+	cp 100
+	jr nc, .reroll_randomloop
+	inc a
+	ld b, a
+	ld h, d
+	ld l, e
+.reroll_prob_loop
+	ld a, [hli]
+	cp b
+	jr nc, .reroll_got_it
+	inc hl
+	jr .reroll_prob_loop
+
+.reroll_got_it
+	ld c, [hl]
+	ld b, 0
+	pop hl
+	add hl, bc
+	ld a, [hli]
+	ld b, a
+	call CheckOnWater
+	jr nz, .reroll_ok
+	call Random
+	cp 35 percent
+	jr c, .reroll_ok
+	inc b
+	cp 65 percent
+	jr c, .reroll_ok
+	inc b
+	cp 85 percent
+	jr c, .reroll_ok
+	inc b
+	cp 95 percent
+	jr c, .reroll_ok
+	inc b
+.reroll_ok
+	ld a, b
+	ld [wCurPartyLevel], a
+	ld b, [hl]
+	ld a, b
+	ld [wTempWildMonSpecies], a
+
+	; Check if this new species is also a duplicate
+	dec a ; Species are 1-indexed
+	ld c, a
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+	ld a, c
+	and %00000111
+	ld b, a
+
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	add hl, de
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_reroll_mask
+.shift_reroll_loop
+	add a, a
+	dec b
+	jr nz, .shift_reroll_loop
+.got_reroll_mask
+	and [hl]
+	push af
+	call CloseSRAM
+	pop af
+
+	pop hl
+	pop bc
+	jr z, .startwildbattle ; Found a non-duplicate!
+
+	dec c
+	jp nz, .reroll_loop
+
+	; All rerolls were duplicates, use the last one anyway
+	jp .startwildbattle
+
+.reroll_failed
+	pop hl
+	pop bc
+
 .startwildbattle
 	xor a
 	ret
+
+DuplicateEncounterText:
+	text_far _DuplicateEncounterText
+	text_end
 
 INCLUDE "data/wild/probabilities.asm"
 

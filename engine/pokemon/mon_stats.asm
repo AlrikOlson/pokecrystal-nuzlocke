@@ -375,6 +375,46 @@ PlaceStatusString:
 	or b
 	pop de
 	jr nz, PlaceNonFaintStatus
+
+	; Nuzlocke mode: Check if Pokemon has fallen flag
+	push de
+	push hl
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .show_normal_faint
+
+	; de points to MON_STATUS field, calculate caught location address
+	push de
+	; Move pointer back to start of mon structure
+	ld a, e
+	sub MON_STATUS
+	ld e, a
+	ld a, d
+	sbc 0
+	ld d, a
+	; Now add offset to caught location
+	ld hl, MON_CAUGHTLOCATION
+	add hl, de
+	; Check fallen flag bit
+	ld a, [hl]
+	and CAUGHT_FALLEN_MASK
+	pop de
+	jr z, .show_normal_faint
+
+	; Show RIP instead of FNT
+	pop hl
+	pop de
+	push de
+	ld de, RipString
+	call CopyStatusString
+	pop de
+	ld a, TRUE
+	and a
+	ret
+
+.show_normal_faint:
+	pop hl
+	pop de
 	push de
 	ld de, FntString
 	call CopyStatusString
@@ -385,6 +425,9 @@ PlaceStatusString:
 
 FntString:
 	db "FNT@"
+
+RipString:
+	db "RIP@"
 
 CopyStatusString:
 	ld a, [de]

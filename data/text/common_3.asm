@@ -1524,3 +1524,43 @@ _MomLostGearBookletText::
 	para "Come back again in"
 	line "a while."
 	prompt
+
+_AlreadyCaughtHereText::
+	text "You already caught"
+	line "a #MON here!"
+	done
+
+_WrongSpeciesText::
+	text "You can only catch"
+	line "the first #MON"
+	cont "you encountered"
+	cont "on this route!"
+	done
+
+_AlreadyHadChanceText::
+	text "You already had"
+	line "your chance on"
+	cont "this route!"
+
+	para "No #MON can be"
+	line "caught here now!"
+	done
+
+_NuzlockeGameOverText::
+	text "NUZLOCKE CHALLENGE"
+	line "FAILED!"
+
+	para "All your #MON"
+	line "have fallen..."
+
+	para "Your journey ends"
+	line "here."
+	done
+
+_DuplicateEncounterText::
+	text "Already caught"
+	line "this species!"
+
+	para "Looking for"
+	line "another..."
+	done

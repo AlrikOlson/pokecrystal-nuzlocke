@@ -66,6 +66,7 @@ NewGame:
 	call PlayerProfileSetup
 	call OakSpeech
 	call InitializeWorld
+	call ClearNuzlockeFlags
 
 	ld a, LANDMARK_NEW_BARK_TOWN
 	ld [wPrevLandmark], a
@@ -372,6 +373,7 @@ Continue:
 	farcall JumpRoamMons
 	farcall CopyMysteryGiftReceivedDecorationsToPC
 	farcall ClockContinue
+	call SyncCaughtSpeciesFlags ; Sync caught species based on actual Pokémon owned
 	ld a, [wSpawnAfterChampion]
 	cp SPAWN_LANCE
 	jr z, .SpawnAfterE4
@@ -1358,3 +1360,126 @@ GameInit::
 	ldh [hWY], a
 	call WaitBGMap
 	jp IntroSequence
+
+ClearNuzlockeFlags:
+	; Clear both encounter flags and caught species flags for new game
+	ld a, BANK(sNuzlockeEncounterFlags)
+	call OpenSRAM
+
+	; Clear encounter flags (32 bytes)
+	ld hl, sNuzlockeEncounterFlags
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	; Clear first encounter data (128 bytes)
+	ld hl, sNuzlockeFirstEncounter
+	ld bc, 128
+	xor a
+	call ByteFill
+
+	; Clear caught species flags (32 bytes)
+	ld hl, sCaughtSpeciesFlags
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	call CloseSRAM
+	ret
+
+SyncCaughtSpeciesFlags:
+	; Clear Nuzlocke encounter flags (they may contain garbage)
+	; This is safe since these flags were just added
+	ld a, BANK(sNuzlockeEncounterFlags)
+	call OpenSRAM
+	ld hl, sNuzlockeEncounterFlags
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	; Also clear the first encounter species data
+	ld hl, sNuzlockeFirstEncounter
+	ld bc, 128
+	xor a
+	call ByteFill
+
+	call CloseSRAM
+
+	; Only sync species if Dupes Clause is enabled
+	ld a, [wOptions2]
+	bit DUPES_CLAUSE_F, a
+	ret z
+
+	; First clear the caught species flags
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	ld bc, 32
+	xor a
+	call ByteFill
+	call CloseSRAM
+
+	; Check party Pokémon
+	ld a, [wPartyCount]
+	and a
+	jr z, .check_boxes
+	ld b, a
+	ld hl, wPartySpecies
+.party_loop
+	ld a, [hli]
+	cp -1
+	jr z, .check_boxes
+	cp EGG
+	jr z, .next_party
+	push hl
+	push bc
+	call MarkSpeciesAsCaught
+	pop bc
+	pop hl
+.next_party
+	dec b
+	jr nz, .party_loop
+
+.check_boxes
+	; For simplicity, skip PC boxes for now - can be added later
+	ret
+
+MarkSpeciesAsCaught:
+	; Input: a = species ID
+	; Marks species as caught in sCaughtSpeciesFlags
+	dec a ; Species are 1-indexed, we need 0-indexed
+	ld c, a
+	and %11111000 ; get byte index (species_id / 8)
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	; Get bit position (species_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Set the species caught flag
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	add hl, de
+
+	; Create bit mask
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_mask
+.shift_loop
+	add a, a
+	dec b
+	jr nz, .shift_loop
+.got_mask
+
+	; Set the bit
+	or [hl]
+	ld [hl], a
+	call CloseSRAM
+	ret
