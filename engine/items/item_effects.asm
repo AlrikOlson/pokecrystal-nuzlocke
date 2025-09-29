@@ -215,21 +215,81 @@ PokeBallEffect:
 	dec a
 	jp nz, UseBallInTrainerBattle
 
+	; Skip Nuzlocke check for tutorial
+	ld a, [wBattleType]
+	cp BATTLETYPE_TUTORIAL
+	jp z, .skip_nuzlocke_check
+
 	; Nuzlocke mode: Check if already caught on this map
 	ld a, [wOptions2]
 	bit NUZLOCKE_MODE_F, a
-	jr z, .skip_nuzlocke_check
+	jp z, .skip_nuzlocke_check
+
+	; Shiny Clause: Allow catching shiny Pokémon even if already caught on this route
+	ld a, [wOptions2]
+	bit SHINY_CLAUSE_F, a
+	jr z, .no_shiny_clause
+	call BattleCheckEnemyShininess
+	jp c, .skip_nuzlocke_check ; It's shiny, allow catch!
+.no_shiny_clause:
+
+	; Dupes Clause: Prevent catching already-caught species
+	ld a, [wOptions2]
+	bit DUPES_CLAUSE_F, a
+	jr z, .no_dupes_clause
+
+	; Check if this species has been caught before
+	ld a, [wEnemyMonSpecies]
+	dec a ; Species are 1-indexed, we need 0-indexed
+	ld c, a
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Check the species caught flag
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	add hl, de
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_dupe_mask
+.shift_dupe_loop:
+	add a, a
+	dec b
+	jr nz, .shift_dupe_loop
+.got_dupe_mask:
+	and [hl]
+	push af
+	call CloseSRAM
+	pop af
+	jr z, .no_dupes_clause ; Species not caught yet, allow
+
+	; Species already caught, show error
+	ld hl, AlreadyCaughtSpeciesText
+	call PrintText
+	ld a, $2
+	ld [wItemEffectSucceeded], a
+	ret
+
+.no_dupes_clause:
 
 	; Get current map ID
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
+	call GetMapSceneID ; Get unique map ID in 'c'
 
 	; Calculate byte and bit position for this map
-	; Map ID = (group << 8) | number, we'll use just the map number for simplicity
 	ld a, c
-	ld c, a
 	and %11111000 ; get byte index (map_id / 8)
 	srl a
 	srl a
@@ -262,11 +322,68 @@ PokeBallEffect:
 	jr nz, .shift_loop
 .got_mask
 
-	; Check if bit is set
+	; Check if bit is set (already caught on this route)
 	and c
-	jr z, .skip_nuzlocke_check ; bit not set, first encounter
+	jr nz, .already_caught_here ; bit set, already caught
 
-	; Encounter flag is set - you already had your chance!
+	; Haven't caught yet, but check if this is the first species encountered
+	push bc
+	push de
+
+	; Get the first encountered species for this route
+	ld a, [wMapNumber]
+	ld c, a
+	ld a, [wMapGroup]
+	ld b, a
+	call GetMapSceneID ; Get map ID in 'c'
+	ld a, c
+	cp 128
+	jr nc, .no_first_species_stored ; High map IDs don't track first species
+	ld e, c
+	ld d, 0
+
+	ld a, BANK(sNuzlockeFirstEncounter)
+	call OpenSRAM
+	ld hl, sNuzlockeFirstEncounter
+	add hl, de
+	ld a, [hl] ; Get first encountered species
+	ld b, a
+	call CloseSRAM
+
+	; Check if we have a first species stored
+	ld a, b
+	and a
+	jr z, .no_first_species_stored ; No species stored yet, this is the first!
+
+	; Compare with current species
+	ld a, [wEnemyMonSpecies]
+	cp b
+	jr z, .correct_species ; This is the first species, allow catch
+
+	; Wrong species - not the first one encountered
+	ld hl, WrongSpeciesText
+	call PrintText
+	ld a, $2
+	ld [wItemEffectSucceeded], a
+	pop de
+	pop bc
+	ret
+
+.no_first_species_stored:
+	; No first species stored yet, this must be the first encounter
+	; Allow catching
+	pop de
+	pop bc
+	jr .skip_nuzlocke_check
+
+.correct_species:
+	; This is the correct species (first encountered)
+	pop de
+	pop bc
+	jr .skip_nuzlocke_check
+
+.already_caught_here:
+	; Already caught something on this route
 	; Show appropriate error message
 	push bc
 	push de
@@ -301,7 +418,7 @@ PokeBallEffect:
 	jr .show_message
 
 .same_species_message:
-	; Same species but already encountered - show already had chance message
+	; Same species - already had your chance (either caught or still fighting)
 	ld hl, AlreadyHadChanceText
 	jr .show_message
 
@@ -612,6 +729,9 @@ PokeBallEffect:
 	call PrintText
 
 	call ClearSprites
+
+	; Set Nuzlocke encounter flag after successful catch
+	call SetNuzlockeCaughtFlag
 
 	ld a, [wTempSpecies]
 	dec a
@@ -3036,3 +3156,115 @@ WrongSpeciesText:
 AlreadyHadChanceText:
 	text_far _AlreadyHadChanceText
 	text_end
+
+AlreadyCaughtSpeciesText:
+	text_far _AlreadyCaughtSpeciesText
+	text_end
+
+SetNuzlockeCaughtFlag:
+; Sets the encounter flag after successfully catching a Pokemon
+; This prevents catching more Pokemon on this route in Nuzlocke mode
+	; Check if Nuzlocke mode is enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	ret z ; Nuzlocke mode not enabled
+
+	; Skip for tutorial battles
+	ld a, [wBattleType]
+	cp BATTLETYPE_TUTORIAL
+	ret z
+
+	; Shiny Clause: Don't set flag if catching a shiny (doesn't count as the one catch)
+	ld a, [wOptions2]
+	bit SHINY_CLAUSE_F, a
+	jr z, .no_shiny_clause_flag
+	call BattleCheckEnemyShininess
+	ret c ; It's shiny, don't set the flag
+.no_shiny_clause_flag:
+
+	; Get current map ID
+	ld a, [wMapGroup]
+	ld b, a
+	ld a, [wMapNumber]
+	ld c, a
+	call GetMapSceneID ; This gets the unique map ID in 'c'
+
+	; Calculate byte offset (map_id / 8)
+	ld a, c
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	; Get bit position (map_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Set the encounter flag for this map
+	ld a, BANK(sNuzlockeEncounterFlags)
+	call OpenSRAM
+	ld hl, sNuzlockeEncounterFlags
+	add hl, de
+
+	; Create bit mask and set the bit
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_mask
+.shift_loop:
+	add a, a
+	dec b
+	jr nz, .shift_loop
+.got_mask:
+	ld b, a
+	ld a, [hl]
+	or b
+	ld [hl], a
+
+	call CloseSRAM
+
+	; Also mark this species as caught for dupes clause
+	ld a, [wOptions2]
+	bit DUPES_CLAUSE_F, a
+	ret z ; Dupes clause not enabled
+
+	; Get the species and mark it as caught
+	ld a, [wEnemyMonSpecies]
+	dec a ; Species are 1-indexed, we need 0-indexed
+	ld c, a
+	; Calculate byte offset (species_id / 8)
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+	; Get bit position (species_id % 8)
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Set the species caught flag
+	ld a, BANK(sCaughtSpeciesFlags)
+	call OpenSRAM
+	ld hl, sCaughtSpeciesFlags
+	add hl, de
+	; Create bit mask and set the bit
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_species_mask
+.shift_species_loop:
+	add a, a
+	dec b
+	jr nz, .shift_species_loop
+.got_species_mask:
+	ld b, a
+	ld a, [hl]
+	or b
+	ld [hl], a
+	call CloseSRAM
+	ret

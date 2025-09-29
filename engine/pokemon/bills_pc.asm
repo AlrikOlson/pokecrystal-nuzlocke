@@ -412,6 +412,8 @@ BillsPC_Withdraw:
 .withdraw
 	call BillsPC_CheckMail_PreventBlackout
 	jp c, .cancel
+	call BillsPC_CheckFallenPokemon
+	jp c, .cancel
 	call TryWithdrawPokemon
 	jr c, .FailedWithdraw
 	ld a, $0
@@ -1091,6 +1093,37 @@ PCMonInfo:
 	ld [hl], a
 .skip_gender
 
+	; Check and display RIP status if applicable for fallen Pokemon only
+	ld a, TEMPMON
+	ld [wMonType], a
+	; Always call PlaceStatusString but ensure correct HP is set
+	; First check if Nuzlocke mode is enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .not_fallen_display  ; Nuzlocke not enabled, treat as not fallen
+	; Check fallen flag
+	ld a, [wTempMonCaughtLocation]
+	and CAUGHT_FALLEN_MASK
+	jr z, .not_fallen_display
+	; Fallen - simulate 0 HP to trigger RIP logic
+	xor a
+	ld [wTempMonStatus], a
+	ld [wTempMonHP], a
+	ld [wTempMonHP + 1], a
+	jr .do_status_display
+.not_fallen_display:
+	; Not fallen - set high HP to show no status
+	xor a
+	ld [wTempMonStatus], a
+	ld a, 100
+	ld [wTempMonHP], a
+	ld a, 1
+	ld [wTempMonHP + 1], a
+.do_status_display:
+	ld de, wTempMonStatus
+	hlcoord 1, 13
+	predef PlaceStatusString
+
 	ld a, [wTempMonItem]
 	and a
 	ret z
@@ -1121,9 +1154,9 @@ rept BOXLIST_SIZE
 endr
 	ld a, [hl]
 	and a
-	jr z, .party
+	jp z, .party
 	cp NUM_BOXES + 1
-	jr z, .sBox
+	jp z, .sBox
 	ld b, a
 	call GetBoxPointer
 	ld a, b
@@ -1157,6 +1190,46 @@ endr
 	inc de
 	ld a, [hl]
 	ld [de], a
+
+	; Also copy caught location for fallen flag detection
+	pop hl
+	push hl
+	ld bc, sBoxMon1CaughtLocation - sBox
+	add hl, bc
+	ld bc, BOXMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	ld [wTempMonCaughtLocation], a
+
+	; Box Pokemon don't have Status/HP fields - set to 0 HP if fallen flag is set
+	push hl
+	ld bc, sBoxMon1CaughtLocation - sBox
+	add hl, bc
+	ld bc, BOXMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	pop hl
+	and CAUGHT_FALLEN_MASK
+	jr z, .not_fallen
+	; Fallen - simulate 0 HP and clear status
+	xor a
+	ld [wTempMonStatus], a
+	ld [wTempMonHP], a
+	ld [wTempMonHP + 1], a
+	jr .status_set
+.not_fallen:
+	; Not fallen - clear status to show healthy
+	xor a
+	ld [wTempMonStatus], a
+	; Set HP to high value to avoid faint detection
+	ld a, 100  ; Low byte - high HP to ensure non-faint
+	ld [wTempMonHP], a
+	ld a, 1    ; High byte - make it 356 (0x0164) total HP
+	ld [wTempMonHP + 1], a
+.status_set:
+
 	call CloseSRAM
 	ret
 
@@ -1173,6 +1246,8 @@ endr
 	call AddNTimes
 	ld a, [hl]
 	ld [wTempMonItem], a
+	; Save Pokemon index before overwriting de
+	push de
 	ld hl, wPartyMon1DVs
 	ld bc, PARTYMON_STRUCT_LENGTH
 	ld a, e
@@ -1183,6 +1258,35 @@ endr
 	inc de
 	ld a, [hl]
 	ld [de], a
+	; Restore Pokemon index
+	pop de
+
+	; Also copy caught location for fallen flag detection
+	ld hl, wPartyMon1CaughtLocation
+	ld bc, PARTYMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	ld [wTempMonCaughtLocation], a
+
+	; Copy status fields for proper status display
+	ld hl, wPartyMon1Status
+	ld bc, PARTYMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	ld [wTempMonStatus], a
+
+	; Copy HP for faint detection
+	ld hl, wPartyMon1HP
+	ld bc, PARTYMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hli]
+	ld [wTempMonHP], a
+	ld a, [hl]
+	ld [wTempMonHP + 1], a
+
 	ret
 
 .sBox
@@ -1212,6 +1316,39 @@ endr
 	inc de
 	ld a, [hl]
 	ld [de], a
+
+	; Also copy caught location for fallen flag detection
+	ld hl, sBoxMon1CaughtLocation
+	ld bc, BOXMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	ld [wTempMonCaughtLocation], a
+
+	; Box Pokemon don't have Status/HP fields - set to 0 HP if fallen flag is set
+	ld hl, sBoxMon1CaughtLocation
+	ld bc, BOXMON_STRUCT_LENGTH
+	ld a, e
+	call AddNTimes
+	ld a, [hl]
+	and CAUGHT_FALLEN_MASK
+	jr z, .not_fallen_sbox
+	; Fallen - simulate 0 HP and clear status
+	xor a
+	ld [wTempMonStatus], a
+	ld [wTempMonHP], a
+	ld [wTempMonHP + 1], a
+	jr .status_set_sbox
+.not_fallen_sbox:
+	; Not fallen - clear status to show healthy
+	xor a
+	ld [wTempMonStatus], a
+	; Set HP to high value to avoid faint detection
+	ld a, 100  ; Low byte - high HP to ensure non-faint
+	ld [wTempMonHP], a
+	ld a, 1    ; High byte - make it 356 (0x0164) total HP
+	ld [wTempMonHP + 1], a
+.status_set_sbox:
 
 	call CloseSRAM
 	ret
@@ -1436,6 +1573,30 @@ CopyBoxmonSpecies:
 	call OpenSRAM
 	ld hl, sBoxSpecies
 	copy_box_data 1
+	ret
+
+BillsPC_CheckFallenPokemon:
+	; Check if Pokemon is fallen in Nuzlocke mode (for withdrawal only)
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .not_fallen  ; Not in Nuzlocke mode
+	; Load the selected Pokemon's data to check fallen flag
+	call BillsPC_LoadMonStats
+	ld a, [wTempMonCaughtLocation]
+	and CAUGHT_FALLEN_MASK
+	jr z, .not_fallen  ; Pokemon hasn't fallen
+	; Pokemon has fallen - prevent withdrawal
+	ld de, PCString_PokemonHasFallen
+	call BillsPC_PlaceString
+	ld de, SFX_WRONG
+	call WaitPlaySFX
+	call WaitSFX
+	ld c, 50
+	call DelayFrames
+	scf
+	ret
+.not_fallen:
+	and a  ; Clear carry flag
 	ret
 
 BillsPC_GetSelectedPokemonSpecies:
@@ -2214,6 +2375,7 @@ PCString_ItsYourLastPKMN: db "It's your last <PK><MN>!@"
 PCString_TheresNoRoom: db "There's no room!@"
 PCString_NoMoreUsablePKMN: db "No more usable <PK><MN>!@"
 PCString_RemoveMail: db "Remove MAIL.@"
+PCString_PokemonHasFallen: db "That <PK><MN> has fallen!@"
 PCString_ReleasedPKMN: db "Released <PK><MN>.@"
 PCString_Bye: db "Bye,@"
 PCString_Stored: db "Stored @"

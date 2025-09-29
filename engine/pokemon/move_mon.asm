@@ -677,6 +677,35 @@ SendGetMonIntoFromBox:
 	ld a, [wCurPartySpecies]
 	cp EGG
 	jr z, .egg
+
+	; Check if Pokemon is fallen in Nuzlocke mode before restoring HP
+	push hl
+	push de
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .restore_hp_normal  ; Not in Nuzlocke mode
+
+	; Check fallen flag in caught location
+	push bc
+	ld hl, MON_CAUGHTLOCATION
+	add hl, bc
+	ld a, [hl]
+	and CAUGHT_FALLEN_MASK
+	pop bc
+	jr z, .restore_hp_normal  ; Not fallen
+
+	; Fallen - keep HP at 0
+	pop de
+	pop hl
+	xor a
+	ld [de], a
+	inc de
+	ld [de], a
+	jr .CloseSRAM_And_ClearCarryFlag
+
+.restore_hp_normal:
+	pop de
+	pop hl
 	inc hl
 	inc hl
 	ld a, [hli]

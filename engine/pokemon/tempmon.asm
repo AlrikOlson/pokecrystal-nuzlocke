@@ -67,12 +67,34 @@ _TempMonStatsCalculation:
 	jr .zero_status
 
 .not_egg
+	; Check if Pokemon is fallen in Nuzlocke mode before restoring HP
 	push bc
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .restore_full_hp  ; Not in Nuzlocke mode, restore normally
+
+	; Check fallen flag
+	ld hl, MON_CAUGHTLOCATION
+	add hl, bc
+	ld a, [hl]
+	and CAUGHT_FALLEN_MASK
+	jr z, .restore_full_hp  ; Not fallen, restore normally
+
+	; Fallen - set HP to 0
+	pop bc  ; Restore bc before we're done
+	xor a
+	ld [de], a
+	inc de
+	ld [de], a
+	jr .hp_set
+
+.restore_full_hp:
 	ld hl, MON_MAXHP
 	add hl, bc
 	ld bc, 2
 	call CopyBytes
-	pop bc
+	pop bc  ; Restore the original bc after CopyBytes corrupted it
+.hp_set:
 
 .zero_status
 	ld hl, MON_STATUS

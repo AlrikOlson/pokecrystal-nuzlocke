@@ -9165,11 +9165,67 @@ BattleStartMessage:
 
 CheckAndSetNuzlockeEncounter:
 ; Called when starting a wild battle
-; Sets the encounter flag and stores the species if this is the first encounter on this route
+; Stores the first species encountered on this route (for reference)
+; but does NOT set the flag that prevents catching - that's done after successful catch
+	; Skip for tutorial battles
+	ld a, [wBattleType]
+	cp BATTLETYPE_TUTORIAL
+	ret z ; Don't set encounter flags during tutorial
+
 	; Check if Nuzlocke mode is enabled
 	ld a, [wOptions2]
 	bit NUZLOCKE_MODE_F, a
 	ret z ; Nuzlocke mode not enabled
+
+	; Check if player has any Pokéballs - encounters don't count without them
+	push hl
+	push bc
+	push de
+	ld a, [wNumItems]
+	and a
+	jr z, .no_balls_found ; No items at all
+	ld b, a
+	ld hl, wItems
+.check_balls_loop:
+	ld a, [hli] ; Get item ID
+	cp POKE_BALL
+	jr z, .has_balls
+	cp GREAT_BALL
+	jr z, .has_balls
+	cp ULTRA_BALL
+	jr z, .has_balls
+	cp MASTER_BALL
+	jr z, .has_balls
+	cp SAFARI_BALL
+	jr z, .has_balls
+	cp LEVEL_BALL
+	jr z, .has_balls
+	cp LURE_BALL
+	jr z, .has_balls
+	cp MOON_BALL
+	jr z, .has_balls
+	cp FRIEND_BALL
+	jr z, .has_balls
+	cp FAST_BALL
+	jr z, .has_balls
+	cp HEAVY_BALL
+	jr z, .has_balls
+	cp LOVE_BALL
+	jr z, .has_balls
+	cp PARK_BALL
+	jr z, .has_balls
+	inc hl ; Skip quantity
+	dec b
+	jr nz, .check_balls_loop
+.no_balls_found:
+	pop de
+	pop bc
+	pop hl
+	ret ; No Pokéballs, don't track encounter
+.has_balls:
+	pop de
+	pop bc
+	pop hl
 
 	; Get current map ID
 	ld a, [wMapGroup]
@@ -9178,85 +9234,26 @@ CheckAndSetNuzlockeEncounter:
 	ld c, a
 	call GetMapSceneID ; This gets the unique map ID in 'c'
 
-	; Calculate byte offset (map_id / 8)
-	ld a, c
-	and %11111000
-	srl a
-	srl a
-	srl a
-	ld e, a
-	ld d, 0
-
-	; Get bit position (map_id % 8)
-	ld a, c
-	and %00000111
-	ld b, a
-
-	; Check if already encountered on this map
-	ld a, BANK(sNuzlockeEncounterFlags)
-	call OpenSRAM
-	ld hl, sNuzlockeEncounterFlags
-	add hl, de
-	ld a, [hl]
-	ld d, a ; Save current flags
-
-	; Create bit mask
-	ld a, 1
-	inc b
-	dec b
-	jr z, .got_mask
-.shift_loop
-	add a, a
-	dec b
-	jr nz, .shift_loop
-.got_mask
-
-	; Check if bit is already set
-	and d
-	jr nz, .already_encountered ; bit is set, not first encounter
-
-	; This is the first encounter! Set the flag
-	ld a, 1
-	ld b, a
-	ld a, c
-	and %00000111
-	ld c, a
-	ld a, b
-	inc c
-	dec c
-	jr z, .got_mask2
-.shift_loop2
-	add a, a
-	dec c
-	jr nz, .shift_loop2
-.got_mask2
-
-	; Set the bit
-	or d
-	ld [hl], a
-
-	; Now store the species in sNuzlockeFirstEncounter (only for first 128 maps)
-	ld a, [wMapNumber]
-	ld c, a
-	ld a, [wMapGroup]
-	ld b, a
-	call GetMapSceneID ; Get map ID again in 'c'
+	; Only store the first species encountered (for first 128 maps)
+	; We check if species is already stored to avoid overwriting
 	ld a, c
 	cp 128
-	jr nc, .skip_species_store ; Skip if map ID >= 128
+	ret nc ; Skip if map ID >= 128
+
 	ld e, c
 	ld d, 0
+	ld a, BANK(sNuzlockeFirstEncounter)
+	call OpenSRAM
 	ld hl, sNuzlockeFirstEncounter
 	add hl, de
-	ld a, [wCurPartySpecies]
-	ld [hl], a ; Store the species for this route
-.skip_species_store:
+	ld a, [hl] ; Check if species already stored
+	and a
+	jr nz, .already_has_species ; Don't overwrite if already set
 
-	call CloseSRAM
+	; Store the species for this route
+	ld a, [wEnemyMonSpecies]
+	ld [hl], a
 
-	; TODO: Add "First encounter on this route!" message
-	ret
-
-.already_encountered
+.already_has_species:
 	call CloseSRAM
 	ret

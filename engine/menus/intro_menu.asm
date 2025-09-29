@@ -1388,22 +1388,8 @@ ClearNuzlockeFlags:
 	ret
 
 SyncCaughtSpeciesFlags:
-	; Clear Nuzlocke encounter flags (they may contain garbage)
-	; This is safe since these flags were just added
-	ld a, BANK(sNuzlockeEncounterFlags)
-	call OpenSRAM
-	ld hl, sNuzlockeEncounterFlags
-	ld bc, 32
-	xor a
-	call ByteFill
-
-	; Also clear the first encounter species data
-	ld hl, sNuzlockeFirstEncounter
-	ld bc, 128
-	xor a
-	call ByteFill
-
-	call CloseSRAM
+	; DO NOT clear Nuzlocke encounter flags - they contain valid data!
+	; These flags track which routes have had captures and must be preserved
 
 	; Only sync species if Dupes Clause is enabled
 	ld a, [wOptions2]

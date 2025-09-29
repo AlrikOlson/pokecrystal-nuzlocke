@@ -1557,10 +1557,11 @@ _NuzlockeGameOverText::
 	line "here."
 	done
 
-_DuplicateEncounterText::
-	text "Already caught"
+_AlreadyCaughtSpeciesText::
+	text "You already have"
 	line "this species!"
 
-	para "Looking for"
-	line "another..."
+	para "Dupes clause"
+	line "prevents catching"
+	cont "duplicates!"
 	done
