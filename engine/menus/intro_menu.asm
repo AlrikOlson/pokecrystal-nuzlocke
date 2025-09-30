@@ -1362,24 +1362,42 @@ GameInit::
 	jp IntroSequence
 
 ClearNuzlockeFlags:
-	; Clear both encounter flags and caught species flags for new game
-	ld a, BANK(sNuzlockeEncounterFlags)
+	; Clear both Saved and Temp Nuzlocke data for new game
+	ld a, BANK(sNuzlockeEncounterFlags_Saved)
 	call OpenSRAM
 
-	; Clear encounter flags (32 bytes)
-	ld hl, sNuzlockeEncounterFlags
+	; Clear Saved section
+	ld hl, sNuzlockeEncounterFlags_Saved
 	ld bc, 32
 	xor a
 	call ByteFill
 
-	; Clear first encounter data (128 bytes)
-	ld hl, sNuzlockeFirstEncounter
+	ld hl, sNuzlockeFirstEncounter_Saved
 	ld bc, 128
 	xor a
 	call ByteFill
 
-	; Clear caught species flags (32 bytes)
-	ld hl, sCaughtSpeciesFlags
+	ld hl, sCaughtSpeciesFlags_Saved
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	; Clear Pokéball received flag
+	xor a
+	ld [sNuzlockeHasReceivedPokeballs], a
+
+	; Clear Temp section
+	ld hl, sNuzlockeEncounterFlags_Temp
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	ld hl, sNuzlockeFirstEncounter_Temp
+	ld bc, 128
+	xor a
+	call ByteFill
+
+	ld hl, sCaughtSpeciesFlags_Temp
 	ld bc, 32
 	xor a
 	call ByteFill
@@ -1396,10 +1414,10 @@ SyncCaughtSpeciesFlags:
 	bit DUPES_CLAUSE_F, a
 	ret z
 
-	; First clear the caught species flags
-	ld a, BANK(sCaughtSpeciesFlags)
+	; First clear the caught species flags in Saved section
+	ld a, BANK(sCaughtSpeciesFlags_Saved)
 	call OpenSRAM
-	ld hl, sCaughtSpeciesFlags
+	ld hl, sCaughtSpeciesFlags_Saved
 	ld bc, 32
 	xor a
 	call ByteFill
@@ -1432,7 +1450,7 @@ SyncCaughtSpeciesFlags:
 
 MarkSpeciesAsCaught:
 	; Input: a = species ID
-	; Marks species as caught in sCaughtSpeciesFlags
+	; Marks species as caught in Saved section
 	dec a ; Species are 1-indexed, we need 0-indexed
 	ld c, a
 	and %11111000 ; get byte index (species_id / 8)
@@ -1447,10 +1465,15 @@ MarkSpeciesAsCaught:
 	and %00000111
 	ld b, a
 
-	; Set the species caught flag
-	ld a, BANK(sCaughtSpeciesFlags)
+	; Set the species caught flag in Saved section
+	push bc
+	push de
+	ld a, BANK(sCaughtSpeciesFlags_Saved)
 	call OpenSRAM
-	ld hl, sCaughtSpeciesFlags
+	pop de
+	pop bc
+
+	ld hl, sCaughtSpeciesFlags_Saved
 	add hl, de
 
 	; Create bit mask
@@ -1467,5 +1490,6 @@ MarkSpeciesAsCaught:
 	; Set the bit
 	or [hl]
 	ld [hl], a
+
 	call CloseSRAM
 	ret

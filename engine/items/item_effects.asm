@@ -252,10 +252,12 @@ PokeBallEffect:
 	and %00000111
 	ld b, a
 
-	; Check the species caught flag
-	ld a, BANK(sCaughtSpeciesFlags)
+	; Check the species caught flag (check both Saved and Temp)
+	ld a, BANK(sCaughtSpeciesFlags_Saved)
 	call OpenSRAM
-	ld hl, sCaughtSpeciesFlags
+
+	; Check Saved section
+	ld hl, sCaughtSpeciesFlags_Saved
 	add hl, de
 	ld a, 1
 	inc b
@@ -267,10 +269,25 @@ PokeBallEffect:
 	jr nz, .shift_dupe_loop
 .got_dupe_mask:
 	and [hl]
+	jr nz, .already_caught_in_saved
+
+	; Not in Saved, check Temp section
+	ld b, a ; Save mask
+	ld a, c
+	and %00000111 ; Recalculate bit position
+	ld c, a
+	ld a, b ; Restore mask
+
+	ld hl, sCaughtSpeciesFlags_Temp
+	add hl, de
+	and [hl]
 	push af
 	call CloseSRAM
 	pop af
 	jr z, .no_dupes_clause ; Species not caught yet, allow
+
+.already_caught_in_saved:
+	call CloseSRAM
 
 	; Species already caught, show error
 	ld hl, AlreadyCaughtSpeciesText
@@ -302,13 +319,23 @@ PokeBallEffect:
 	and %00000111
 	ld b, a
 
-	; Check if already caught on this map
-	ld a, BANK(sNuzlockeEncounterFlags)
+	; Check if already caught on this map (check both Saved and Temp)
+	ld a, BANK(sNuzlockeEncounterFlags_Saved)
 	call OpenSRAM
-	ld hl, sNuzlockeEncounterFlags
+
+	; Check Saved section
+	ld hl, sNuzlockeEncounterFlags_Saved
 	add hl, de
 	ld a, [hl]
 	ld c, a
+
+	; Also check Temp section (OR together)
+	ld hl, sNuzlockeEncounterFlags_Temp
+	add hl, de
+	ld a, [hl]
+	or c ; Combine both flags
+	ld c, a
+
 	call CloseSRAM
 
 	; Create bit mask
@@ -342,12 +369,24 @@ PokeBallEffect:
 	ld e, c
 	ld d, 0
 
-	ld a, BANK(sNuzlockeFirstEncounter)
+	ld a, BANK(sNuzlockeFirstEncounter_Saved)
 	call OpenSRAM
-	ld hl, sNuzlockeFirstEncounter
+
+	; Check Saved section first
+	ld hl, sNuzlockeFirstEncounter_Saved
 	add hl, de
-	ld a, [hl] ; Get first encountered species
+	ld a, [hl]
 	ld b, a
+	and a
+	jr nz, .have_species ; Found in Saved
+
+	; Not in Saved, check Temp
+	ld hl, sNuzlockeFirstEncounter_Temp
+	add hl, de
+	ld a, [hl]
+	ld b, a
+
+.have_species:
 	call CloseSRAM
 
 	; Check if we have a first species stored
@@ -400,12 +439,24 @@ PokeBallEffect:
 	ld e, c
 	ld d, 0
 
-	ld a, BANK(sNuzlockeFirstEncounter)
+	ld a, BANK(sNuzlockeFirstEncounter_Saved)
 	call OpenSRAM
-	ld hl, sNuzlockeFirstEncounter
+
+	; Check Saved section first
+	ld hl, sNuzlockeFirstEncounter_Saved
 	add hl, de
-	ld a, [hl] ; Get first encountered species
+	ld a, [hl]
 	ld b, a
+	and a
+	jr nz, .have_species2 ; Found in Saved
+
+	; Not in Saved, check Temp
+	ld hl, sNuzlockeFirstEncounter_Temp
+	add hl, de
+	ld a, [hl]
+	ld b, a
+
+.have_species2:
 	call CloseSRAM
 
 	; Compare with current species to determine message
@@ -3203,10 +3254,10 @@ SetNuzlockeCaughtFlag:
 	and %00000111
 	ld b, a
 
-	; Set the encounter flag for this map
-	ld a, BANK(sNuzlockeEncounterFlags)
+	; Set the encounter flag in Temp section
+	ld a, BANK(sNuzlockeEncounterFlags_Temp)
 	call OpenSRAM
-	ld hl, sNuzlockeEncounterFlags
+	ld hl, sNuzlockeEncounterFlags_Temp
 	add hl, de
 
 	; Create bit mask and set the bit
@@ -3247,10 +3298,10 @@ SetNuzlockeCaughtFlag:
 	and %00000111
 	ld b, a
 
-	; Set the species caught flag
-	ld a, BANK(sCaughtSpeciesFlags)
+	; Set the species caught flag in Temp section
+	ld a, BANK(sCaughtSpeciesFlags_Temp)
 	call OpenSRAM
-	ld hl, sCaughtSpeciesFlags
+	ld hl, sCaughtSpeciesFlags_Temp
 	add hl, de
 	; Create bit mask and set the bit
 	ld a, 1
@@ -3266,5 +3317,6 @@ SetNuzlockeCaughtFlag:
 	ld a, [hl]
 	or b
 	ld [hl], a
+
 	call CloseSRAM
 	ret

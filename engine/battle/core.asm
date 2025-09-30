@@ -2028,6 +2028,9 @@ HandleEnemyMonFaint:
 	dec a
 	jr nz, .trainer
 
+	; Wild battle ended - set Nuzlocke encounter flag
+	call SetNuzlockeEncounterFlag
+
 	ld a, 1
 	ld [wBattleEnded], a
 	ret
@@ -3860,6 +3863,8 @@ TryToRunAwayFromBattle:
 	ld hl, BattleText_GotAwaySafely
 	call StdBattleTextbox
 	call WaitSFX
+	; Set Nuzlocke encounter flag (ran from first encounter)
+	call SetNuzlockeEncounterFlag
 	call LoadTilemapToTempTilemap
 	scf
 	ret
@@ -9177,55 +9182,14 @@ CheckAndSetNuzlockeEncounter:
 	bit NUZLOCKE_MODE_F, a
 	ret z ; Nuzlocke mode not enabled
 
-	; Check if player has any Pokéballs - encounters don't count without them
-	push hl
-	push bc
-	push de
-	ld a, [wNumItems]
+	; Check if player has received Pokéballs yet
+	; (encounters don't count until you get your first Pokéball)
+	ld a, BANK(sNuzlockeHasReceivedPokeballs)
+	call OpenSRAM
+	ld a, [sNuzlockeHasReceivedPokeballs]
+	call CloseSRAM
 	and a
-	jr z, .no_balls_found ; No items at all
-	ld b, a
-	ld hl, wItems
-.check_balls_loop:
-	ld a, [hli] ; Get item ID
-	cp POKE_BALL
-	jr z, .has_balls
-	cp GREAT_BALL
-	jr z, .has_balls
-	cp ULTRA_BALL
-	jr z, .has_balls
-	cp MASTER_BALL
-	jr z, .has_balls
-	cp SAFARI_BALL
-	jr z, .has_balls
-	cp LEVEL_BALL
-	jr z, .has_balls
-	cp LURE_BALL
-	jr z, .has_balls
-	cp MOON_BALL
-	jr z, .has_balls
-	cp FRIEND_BALL
-	jr z, .has_balls
-	cp FAST_BALL
-	jr z, .has_balls
-	cp HEAVY_BALL
-	jr z, .has_balls
-	cp LOVE_BALL
-	jr z, .has_balls
-	cp PARK_BALL
-	jr z, .has_balls
-	inc hl ; Skip quantity
-	dec b
-	jr nz, .check_balls_loop
-.no_balls_found:
-	pop de
-	pop bc
-	pop hl
-	ret ; No Pokéballs, don't track encounter
-.has_balls:
-	pop de
-	pop bc
-	pop hl
+	ret z ; Haven't received Pokéballs yet, don't track
 
 	; Get current map ID
 	ld a, [wMapGroup]
@@ -9234,26 +9198,118 @@ CheckAndSetNuzlockeEncounter:
 	ld c, a
 	call GetMapSceneID ; This gets the unique map ID in 'c'
 
+	; Save map ID on stack for later use
+	ld a, c
+	push af ; Save map ID
+
 	; Only store the first species encountered (for first 128 maps)
 	; We check if species is already stored to avoid overwriting
-	ld a, c
 	cp 128
-	ret nc ; Skip if map ID >= 128
+	jr nc, .skip_first_species_high_map ; Skip if map ID >= 128
 
-	ld e, c
+	ld e, a
 	ld d, 0
-	ld a, BANK(sNuzlockeFirstEncounter)
+	ld a, BANK(sNuzlockeFirstEncounter_Temp)
 	call OpenSRAM
-	ld hl, sNuzlockeFirstEncounter
-	add hl, de
-	ld a, [hl] ; Check if species already stored
-	and a
-	jr nz, .already_has_species ; Don't overwrite if already set
 
-	; Store the species for this route
+	; Check Saved section first to see if already stored
+	ld hl, sNuzlockeFirstEncounter_Saved
+	add hl, de
+	ld a, [hl]
+	and a
+	jr nz, .already_has_first_encounter ; Already saved, don't overwrite
+
+	; Also check Temp section
+	ld hl, sNuzlockeFirstEncounter_Temp
+	add hl, de
+	ld a, [hl]
+	and a
+	jr nz, .already_has_first_encounter ; Already in temp, don't overwrite
+
+	; Store the species in Temp section
 	ld a, [wEnemyMonSpecies]
 	ld [hl], a
 
-.already_has_species:
+.already_has_first_encounter:
+	call CloseSRAM
+
+.skip_first_species_high_map:
+	; Clean up stack (map ID no longer needed)
+	pop af
+	ret
+
+SetNuzlockeEncounterFlag:
+; Sets the encounter flag for the current route/area in Nuzlocke mode
+; This marks the route as "used" so no more Pokemon can be caught there
+; Called after defeating or running from a wild Pokemon
+	; Check if Nuzlocke mode is enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	ret z ; Not enabled
+
+	; Check if player has received Pokéballs yet
+	ld a, BANK(sNuzlockeHasReceivedPokeballs)
+	call OpenSRAM
+	ld a, [sNuzlockeHasReceivedPokeballs]
+	call CloseSRAM
+	and a
+	ret z ; Haven't received Pokéballs yet
+
+	; Get current map ID
+	ld a, [wMapGroup]
+	ld b, a
+	ld a, [wMapNumber]
+	ld c, a
+	call GetMapSceneID ; Get map ID in 'c'
+
+	; Calculate byte and bit position
+	ld a, c
+	and %11111000
+	srl a
+	srl a
+	srl a
+	ld e, a
+	ld d, 0
+
+	ld a, c
+	and %00000111
+	ld b, a
+
+	; Create bit mask
+	ld a, 1
+	inc b
+	dec b
+	jr z, .got_mask
+.shift_loop:
+	add a, a
+	dec b
+	jr nz, .shift_loop
+.got_mask:
+	ld b, a ; Save mask
+
+	; Check if already set (Saved OR Temp)
+	ld a, BANK(sNuzlockeEncounterFlags_Temp)
+	call OpenSRAM
+
+	ld hl, sNuzlockeEncounterFlags_Saved
+	add hl, de
+	ld a, [hl]
+	ld c, a
+
+	ld hl, sNuzlockeEncounterFlags_Temp
+	add hl, de
+	ld a, [hl]
+	or c
+	and b
+	jr nz, .already_set ; Already set, nothing to do
+
+	; Set the bit in Temp
+	ld hl, sNuzlockeEncounterFlags_Temp
+	add hl, de
+	ld a, [hl]
+	or b
+	ld [hl], a
+
+.already_set:
 	call CloseSRAM
 	ret

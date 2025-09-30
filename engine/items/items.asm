@@ -29,7 +29,11 @@ _ReceiveItem::
 
 .Ball:
 	ld hl, wNumBalls
-	jp PutItemInPocket
+	call PutItemInPocket
+	push af
+	call SetNuzlockeHasReceivedPokeballs
+	pop af
+	ret
 
 .TMHM:
 	ld h, d
@@ -578,4 +582,24 @@ GetItemPrice:
 	ld d, a
 	pop bc
 	pop hl
+	ret
+
+SetNuzlockeHasReceivedPokeballs:
+; Called when player receives any Pokéball item
+; Sets flag to enable Nuzlocke encounter tracking
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	ret z ; Nuzlocke mode not enabled, nothing to do
+
+	ld a, BANK(sNuzlockeHasReceivedPokeballs)
+	call OpenSRAM
+	ld a, [sNuzlockeHasReceivedPokeballs]
+	and a
+	jr nz, .already_set ; Already set, skip
+
+	ld a, 1
+	ld [sNuzlockeHasReceivedPokeballs], a
+
+.already_set:
+	call CloseSRAM
 	ret

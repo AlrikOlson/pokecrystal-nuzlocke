@@ -28,6 +28,7 @@ SaveAfterLinkTrade:
 	farcall StageRTCTimeForSave
 	farcall BackupMysteryGift
 	call SavePokemonData
+	call CommitNuzlockeData
 	call SaveChecksum
 	call SaveBackupPokemonData
 	call SaveBackupChecksum
@@ -97,6 +98,7 @@ MoveMonWOMail_InsertMon_SaveGame:
 	call SaveOptions
 	call SavePlayerData
 	call SavePokemonData
+	call CommitNuzlockeData
 	call SaveChecksum
 	call ValidateBackupSave
 	call SaveBackupOptions
@@ -272,6 +274,7 @@ _SaveGameData:
 	call SaveOptions
 	call SavePlayerData
 	call SavePokemonData
+	call CommitNuzlockeData
 	call SaveBox
 	call SaveChecksum
 	call ValidateBackupSave
@@ -518,6 +521,73 @@ SavePokemonData:
 	call CloseSRAM
 	ret
 
+CommitNuzlockeData:
+	; Commit Temp (uncommitted) data to Saved (clean) data by merging
+	; Uses OR for bit flags and selective copy for species data
+	ld a, BANK(sNuzlockeEncounterFlags_Saved)
+	call OpenSRAM
+
+	; Merge encounter flags (OR each byte)
+	ld hl, sNuzlockeEncounterFlags_Temp
+	ld de, sNuzlockeEncounterFlags_Saved
+	ld b, 32
+.merge_encounter_flags:
+	ld a, [de]  ; Load Saved byte
+	or [hl]     ; OR with Temp byte
+	ld [de], a  ; Store back to Saved
+	inc hl
+	inc de
+	dec b
+	jr nz, .merge_encounter_flags
+
+	; Merge first encounter data (only copy non-zero species to empty slots)
+	ld hl, sNuzlockeFirstEncounter_Temp
+	ld de, sNuzlockeFirstEncounter_Saved
+	ld b, 128
+.merge_first_encounter:
+	ld a, [de]  ; Load Saved species
+	and a       ; Check if zero
+	jr nz, .skip_first_encounter ; If Saved has species, keep it
+	ld a, [hl]  ; Saved is zero, load Temp species
+	ld [de], a  ; Store to Saved (copy Temp value, zero or not)
+.skip_first_encounter:
+	inc hl
+	inc de
+	dec b
+	jr nz, .merge_first_encounter
+
+	; Merge caught species flags (OR each byte)
+	ld hl, sCaughtSpeciesFlags_Temp
+	ld de, sCaughtSpeciesFlags_Saved
+	ld b, 32
+.merge_caught_species:
+	ld a, [de]  ; Load Saved byte
+	or [hl]     ; OR with Temp byte
+	ld [de], a  ; Store back to Saved
+	inc hl
+	inc de
+	dec b
+	jr nz, .merge_caught_species
+
+	; Clear Temp section after committing
+	ld hl, sNuzlockeEncounterFlags_Temp
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	ld hl, sNuzlockeFirstEncounter_Temp
+	ld bc, 128
+	xor a
+	call ByteFill
+
+	ld hl, sCaughtSpeciesFlags_Temp
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	call CloseSRAM
+	ret
+
 SaveBox:
 	call GetBoxAddress
 	call SaveBoxAddress
@@ -598,6 +668,7 @@ TryLoadSaveFile:
 	jr nz, .backup
 	call LoadPlayerData
 	call LoadPokemonData
+	call ClearTempNuzlockeData
 	call LoadBox
 	farcall RestorePartyMonMail
 	farcall RestoreGSBallFlag
@@ -615,6 +686,7 @@ TryLoadSaveFile:
 	jr nz, .corrupt
 	call LoadBackupPlayerData
 	call LoadBackupPokemonData
+	call ClearTempNuzlockeData
 	call LoadBox
 	farcall RestorePartyMonMail
 	farcall RestoreGSBallFlag
@@ -760,6 +832,29 @@ LoadPokemonData:
 	ld de, wPokemonData
 	ld bc, wPokemonDataEnd - wPokemonData
 	call CopyBytes
+	call CloseSRAM
+	ret
+
+ClearTempNuzlockeData:
+	; Clear Temp (uncommitted) data on load
+	ld a, BANK(sNuzlockeEncounterFlags_Temp)
+	call OpenSRAM
+
+	ld hl, sNuzlockeEncounterFlags_Temp
+	ld bc, 32
+	xor a
+	call ByteFill
+
+	ld hl, sNuzlockeFirstEncounter_Temp
+	ld bc, 128
+	xor a
+	call ByteFill
+
+	ld hl, sCaughtSpeciesFlags_Temp
+	ld bc, 32
+	xor a
+	call ByteFill
+
 	call CloseSRAM
 	ret
 
