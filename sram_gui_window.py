@@ -7,8 +7,9 @@ Shows a comprehensive map of Pokémon Crystal save file memory allocation
 import tkinter as tk
 from tkinter import ttk, scrolledtext
 from dataclasses import dataclass
-from typing import List, Dict
+from typing import List, Dict, Optional
 import sys
+import argparse
 
 # Game Boy SRAM constants
 SRAM_BANK_SIZE = 8192  # 8KB per bank
@@ -325,6 +326,15 @@ class SRAMVisualizerGUI:
         self.parser = SRAMParser()
         self.current_bank = 0
 
+        # Zoom state (1=Region, 2=Block, 3=Byte)
+        self.zoom_level = 1
+        self.zoom_offset = 0  # For byte view scrolling
+
+        # Performance caching
+        self._byte_color_cache = {}  # bank -> color array
+        self._stats_cache = {}  # bank -> stats dict
+        self._last_visible_tab = None
+
         self.setup_ui()
         self.update_display()
 
@@ -348,11 +358,20 @@ class SRAMVisualizerGUI:
         )
         bank_spinbox.pack(side=tk.LEFT, padx=5)
 
-        ttk.Button(control_frame, text="Refresh", command=self.update_display).pack(side=tk.LEFT, padx=5)
+        # Zoom controls
+        ttk.Separator(control_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, padx=10, fill=tk.Y)
+        ttk.Label(control_frame, text="Zoom:").pack(side=tk.LEFT, padx=5)
+        ttk.Button(control_frame, text="-", command=self.zoom_out, width=3).pack(side=tk.LEFT, padx=2)
+        self.zoom_label = ttk.Label(control_frame, text="Region View", width=15)
+        self.zoom_label.pack(side=tk.LEFT, padx=2)
+        ttk.Button(control_frame, text="+", command=self.zoom_in, width=3).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(control_frame, text="Refresh", command=self.update_display).pack(side=tk.LEFT, padx=10)
 
         # Main content area with notebook tabs
         self.notebook = ttk.Notebook(self.root)
         self.notebook.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
+        self.notebook.bind("<<NotebookTabChanged>>", self.on_tab_change)
 
         # Tab 1: Visual Map
         map_frame = ttk.Frame(self.notebook)
@@ -364,6 +383,11 @@ class SRAMVisualizerGUI:
         map_scroll = ttk.Scrollbar(map_frame, orient=tk.VERTICAL, command=self.canvas.yview)
         map_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.canvas.configure(yscrollcommand=map_scroll.set)
+
+        # Mouse bindings
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
+        self.canvas.bind("<MouseWheel>", self.on_mouse_wheel)
+        self.canvas.bind("<Motion>", self.on_canvas_hover)
 
         # Tab 2: Statistics
         stats_frame = ttk.Frame(self.notebook)
@@ -406,48 +430,72 @@ class SRAMVisualizerGUI:
     def on_bank_change(self):
         """Handle bank selection change"""
         self.current_bank = self.bank_var.get()
+        self.zoom_offset = 0  # Reset scroll on bank change
         self.update_display()
 
+    def on_tab_change(self, event=None):
+        """Handle tab change - lazy update only visible tab"""
+        current_tab = self.notebook.index(self.notebook.select())
+        if current_tab != self._last_visible_tab:
+            self._last_visible_tab = current_tab
+            self.update_display()
+
+    def zoom_in(self):
+        """Zoom in one level"""
+        if self.zoom_level < 3:
+            self.zoom_level += 1
+            self.update_zoom_label()
+            self.update_display()
+
+    def zoom_out(self):
+        """Zoom out one level"""
+        if self.zoom_level > 1:
+            self.zoom_level -= 1
+            self.zoom_offset = 0  # Reset scroll
+            self.update_zoom_label()
+            self.update_display()
+
+    def update_zoom_label(self):
+        """Update zoom level label"""
+        labels = {1: "Region View", 2: "Block View", 3: "Byte View"}
+        self.zoom_label.config(text=labels.get(self.zoom_level, "Unknown"))
+
+    def on_canvas_click(self, event):
+        """Handle canvas click - zoom in on region or block"""
+        if self.zoom_level < 3:
+            self.zoom_in()
+
+    def on_mouse_wheel(self, event):
+        """Handle mouse wheel - zoom in/out"""
+        if event.delta > 0:
+            self.zoom_in()
+        else:
+            self.zoom_out()
+
+    def on_canvas_hover(self, event):
+        """Handle hover - show tooltip"""
+        # TODO: Implement hover tooltips
+        pass
+
     def update_display(self):
-        """Update all displays for current bank"""
-        self.draw_visual_map()
-        self.update_statistics()
-        self.update_region_list()
+        """Update only the currently visible tab for performance"""
+        current_tab = self.notebook.index(self.notebook.select())
 
-    def draw_visual_map(self):
-        """Draw the visual memory map on canvas"""
-        self.canvas.delete("all")
+        if current_tab == 0:  # Visual Map
+            if self.zoom_level == 1:
+                self.draw_region_view()
+            elif self.zoom_level == 2:
+                self.draw_block_view()
+            else:
+                self.draw_byte_view()
+        elif current_tab == 1:  # Statistics
+            self.update_statistics()
+        elif current_tab == 2:  # Regions
+            self.update_region_list()
 
-        regions = self.parser.get_regions_by_bank(self.current_bank)
-
-        # Draw title
-        self.canvas.create_text(
-            575, 20,
-            text=f"SRAM Bank {self.current_bank} Memory Map (${SRAM_BASE_ADDR:04X}-${SRAM_BASE_ADDR + SRAM_BANK_SIZE - 1:04X})",
-            fill="white",
-            font=("Courier", 14, "bold")
-        )
-
-        # Visual parameters
-        bytes_per_row = 64
-        cell_size = 16
-        start_x = 80
-        start_y = 60
-
-        # Draw address labels
-        for row in range(0, SRAM_BANK_SIZE, bytes_per_row):
-            addr = SRAM_BASE_ADDR + row
-            y = start_y + (row // bytes_per_row) * cell_size
-            self.canvas.create_text(
-                10, y + cell_size // 2,
-                text=f"${addr:04X}",
-                fill="gray",
-                font=("Courier", 8),
-                anchor="w"
-            )
-
-        # Draw memory cells
-        category_colors = {
+    def _get_category_colors(self):
+        """Return category color mapping"""
+        return {
             "data": "#00ff00",          # Green
             "structure": "#00ff88",     # Bright green
             "backup": "#ffff00",        # Yellow
@@ -456,31 +504,262 @@ class SRAMVisualizerGUI:
             "scratch": "#ff4444"        # Red
         }
 
-        for row in range(0, SRAM_BANK_SIZE, bytes_per_row):
-            for col in range(bytes_per_row):
-                byte_addr = row + col
+    def draw_region_view(self):
+        """Zoom Level 1: Draw memory as large region blocks - fastest rendering"""
+        self.canvas.delete("all")
 
-                # Find which region this byte belongs to
-                color = "#000000"  # Default black
-                for region in regions:
-                    local_start = region.start % SRAM_BANK_SIZE
-                    local_end = (region.end % SRAM_BANK_SIZE) or SRAM_BANK_SIZE
+        regions = self.parser.get_regions_by_bank(self.current_bank)
+        colors = self._get_category_colors()
 
-                    if local_start <= byte_addr < local_end:
-                        color = category_colors.get(region.category, "#888888")
-                        break
+        # Visual parameters
+        start_x = 50
+        start_y = 80
+        width = 1050
+        total_height = 500
 
-                x = start_x + col * cell_size
-                y = start_y + (row // bytes_per_row) * cell_size
+        # Draw title
+        self.canvas.create_text(
+            575, 30,
+            text=f"SRAM Bank {self.current_bank} - Region View (Click or scroll to zoom)",
+            fill="white",
+            font=("Courier", 14, "bold"),
+            tags="ui"
+        )
 
-                self.canvas.create_rectangle(
-                    x, y, x + cell_size - 1, y + cell_size - 1,
-                    fill=color,
-                    outline=""
+        # Draw regions as proportional blocks
+        current_y = start_y
+        for region in sorted(regions, key=lambda r: r.start):
+            local_start = region.start % SRAM_BANK_SIZE
+            proportion = region.size / SRAM_BANK_SIZE
+            block_height = max(int(total_height * proportion), 3)  # Minimum 3px
+
+            color = colors.get(region.category, "#888888")
+
+            # Draw region block
+            self.canvas.create_rectangle(
+                start_x, current_y,
+                start_x + width, current_y + block_height,
+                fill=color,
+                outline="white",
+                width=1,
+                tags="region"
+            )
+
+            # Draw region label if big enough
+            if block_height > 20:
+                gb_addr = SRAM_BASE_ADDR + local_start
+                label = f"{region.name}  |  ${gb_addr:04X}  |  {region.size:,} bytes"
+                self.canvas.create_text(
+                    start_x + 10, current_y + block_height // 2,
+                    text=label,
+                    fill="white",
+                    font=("Courier", 10, "bold"),
+                    anchor="w",
+                    tags="ui"
+                )
+
+            current_y += block_height
+
+        # Draw legend
+        self._draw_legend(start_y + total_height + 30)
+
+        # Update scroll region
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def draw_block_view(self):
+        """Zoom Level 2: Draw memory as 256-byte blocks"""
+        self.canvas.delete("all")
+
+        colors = self._get_category_colors()
+        block_size = 256  # bytes per block
+        num_blocks = SRAM_BANK_SIZE // block_size  # 32 blocks
+
+        # Visual parameters
+        blocks_per_row = 8
+        block_width = 130
+        block_height = 60
+        start_x = 50
+        start_y = 80
+
+        # Draw title
+        self.canvas.create_text(
+            575, 30,
+            text=f"SRAM Bank {self.current_bank} - Block View (256 bytes/block)",
+            fill="white",
+            font=("Courier", 14, "bold"),
+            tags="ui"
+        )
+
+        # Build block ownership map
+        regions = self.parser.get_regions_by_bank(self.current_bank)
+        block_map = {}
+        for block_idx in range(num_blocks):
+            block_start = block_idx * block_size
+            block_end = block_start + block_size
+
+            # Find which region owns most of this block
+            best_region = None
+            best_overlap = 0
+            for region in regions:
+                local_start = region.start % SRAM_BANK_SIZE
+                local_end = min((region.end % SRAM_BANK_SIZE) or SRAM_BANK_SIZE, SRAM_BANK_SIZE)
+
+                overlap_start = max(block_start, local_start)
+                overlap_end = min(block_end, local_end)
+                overlap = max(0, overlap_end - overlap_start)
+
+                if overlap > best_overlap:
+                    best_overlap = overlap
+                    best_region = region
+
+            block_map[block_idx] = best_region
+
+        # Draw blocks
+        for block_idx in range(num_blocks):
+            row = block_idx // blocks_per_row
+            col = block_idx % blocks_per_row
+
+            x = start_x + col * block_width
+            y = start_y + row * block_height
+
+            region = block_map[block_idx]
+            color = colors.get(region.category, "#888888") if region else "#000000"
+
+            # Draw block
+            self.canvas.create_rectangle(
+                x, y, x + block_width - 5, y + block_height - 5,
+                fill=color,
+                outline="white",
+                width=1,
+                tags="block"
+            )
+
+            # Draw block label
+            block_addr = SRAM_BASE_ADDR + (block_idx * block_size)
+            self.canvas.create_text(
+                x + block_width // 2, y + 15,
+                text=f"${block_addr:04X}",
+                fill="white",
+                font=("Courier", 9, "bold"),
+                tags="ui"
+            )
+
+            if region:
+                # Truncate long names
+                name = region.name[:15] + "..." if len(region.name) > 15 else region.name
+                self.canvas.create_text(
+                    x + block_width // 2, y + 35,
+                    text=name,
+                    fill="white",
+                    font=("Courier", 7),
+                    tags="ui"
                 )
 
         # Draw legend
-        legend_y = start_y + ((SRAM_BANK_SIZE // bytes_per_row) + 2) * cell_size
+        legend_y = start_y + ((num_blocks // blocks_per_row) + 1) * block_height + 20
+        self._draw_legend(legend_y)
+
+        # Update scroll region
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def draw_byte_view(self):
+        """Zoom Level 3: Draw individual bytes (64 per row)"""
+        self.canvas.delete("all")
+
+        colors = self._get_category_colors()
+
+        # Visual parameters
+        bytes_per_row = 64
+        cell_size = 12
+        start_x = 80
+        start_y = 60
+
+        # Draw title
+        self.canvas.create_text(
+            575, 20,
+            text=f"SRAM Bank {self.current_bank} - Byte View",
+            fill="white",
+            font=("Courier", 14, "bold"),
+            tags="ui"
+        )
+
+        # Build byte-to-region map
+        regions = self.parser.get_regions_by_bank(self.current_bank)
+        byte_to_region = [None] * SRAM_BANK_SIZE
+
+        for region in regions:
+            local_start = region.start % SRAM_BANK_SIZE
+            local_end = min((region.end % SRAM_BANK_SIZE) or SRAM_BANK_SIZE, SRAM_BANK_SIZE)
+
+            for byte_addr in range(local_start, local_end):
+                byte_to_region[byte_addr] = region
+
+        # Draw address labels and memory grid
+        num_rows = SRAM_BANK_SIZE // bytes_per_row
+
+        for row in range(num_rows):
+            addr = SRAM_BASE_ADDR + (row * bytes_per_row)
+            y = start_y + row * cell_size
+
+            # Address label
+            self.canvas.create_text(
+                10, y + cell_size // 2,
+                text=f"${addr:04X}",
+                fill="gray",
+                font=("Courier", 7),
+                anchor="w",
+                tags="ui"
+            )
+
+            # Draw row of bytes
+            for col in range(bytes_per_row):
+                byte_idx = row * bytes_per_row + col
+                region = byte_to_region[byte_idx]
+
+                color = colors.get(region.category, "#000000") if region else "#000000"
+
+                x = start_x + col * cell_size
+
+                self.canvas.create_rectangle(
+                    x, y,
+                    x + cell_size - 1, y + cell_size - 1,
+                    fill=color,
+                    outline="",
+                    tags="byte"
+                )
+
+        # Draw region boundaries
+        for region in regions:
+            local_start = region.start % SRAM_BANK_SIZE
+            local_end = min((region.end % SRAM_BANK_SIZE) or SRAM_BANK_SIZE, SRAM_BANK_SIZE)
+
+            start_row = local_start // bytes_per_row
+            start_col = local_start % bytes_per_row
+            end_row = (local_end - 1) // bytes_per_row
+            end_col = (local_end - 1) % bytes_per_row
+
+            x1 = start_x + start_col * cell_size
+            y1 = start_y + start_row * cell_size
+            x2 = start_x + (end_col + 1) * cell_size
+            y2 = start_y + (end_row + 1) * cell_size
+
+            self.canvas.create_rectangle(
+                x1, y1, x2, y2,
+                outline="#666666",
+                width=1,
+                tags="boundary"
+            )
+
+        # Draw legend
+        legend_y = start_y + (num_rows + 2) * cell_size
+        self._draw_legend(legend_y)
+
+        # Update scroll region
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _draw_legend(self, y_pos):
+        """Draw color legend at specified Y position"""
+        colors = self._get_category_colors()
         legend_items = [
             ("Data", "data"),
             ("Structure", "structure"),
@@ -491,41 +770,43 @@ class SRAMVisualizerGUI:
         ]
 
         self.canvas.create_text(
-            20, legend_y,
+            20, y_pos,
             text="Legend:",
             fill="white",
             font=("Courier", 10, "bold"),
-            anchor="w"
+            anchor="w",
+            tags="ui"
         )
 
         legend_x = 20
-        legend_y += 20
+        legend_y = y_pos + 20
         for label, category in legend_items:
-            # Color box
             self.canvas.create_rectangle(
                 legend_x, legend_y,
                 legend_x + 15, legend_y + 15,
-                fill=category_colors[category],
-                outline="white"
+                fill=colors[category],
+                outline="white",
+                tags="ui"
             )
-            # Label
             self.canvas.create_text(
                 legend_x + 20, legend_y + 7,
                 text=label,
                 fill="white",
                 font=("Courier", 9),
-                anchor="w"
+                anchor="w",
+                tags="ui"
             )
             legend_x += 150
 
-        # Update scroll region
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
     def update_statistics(self):
-        """Update the statistics tab"""
+        """Update the statistics tab with caching"""
         self.stats_text.delete(1.0, tk.END)
 
-        stats = self.parser.get_bank_stats(self.current_bank)
+        # Use cached stats if available
+        if self.current_bank not in self._stats_cache:
+            self._stats_cache[self.current_bank] = self.parser.get_bank_stats(self.current_bank)
+
+        stats = self._stats_cache[self.current_bank]
 
         output = f"SRAM Bank {self.current_bank} Statistics\n"
         output += "=" * 60 + "\n\n"
@@ -598,11 +879,151 @@ class SRAMVisualizerGUI:
             )
 
 
+def generate_safety_report(parser: SRAMParser) -> str:
+    """Generate a text report of safe SRAM regions for AI/developer reference"""
+    output = []
+
+    output.append("=" * 80)
+    output.append("POKÉMON CRYSTAL SRAM SAFETY REPORT")
+    output.append("Safe Memory Regions for ROM Hacking")
+    output.append("=" * 80)
+    output.append("")
+
+    output.append("SUMMARY:")
+    output.append("-" * 80)
+
+    # Calculate totals across all banks
+    total_safe = 0
+    total_volatile = 0
+    total_used = 0
+
+    safe_regions = []
+    volatile_regions = []
+
+    for bank in range(SRAM_NUM_BANKS):
+        regions = parser.get_regions_by_bank(bank)
+        for region in regions:
+            if region.category == "safe":
+                total_safe += region.size
+                safe_regions.append(region)
+            elif region.category == "scratch":
+                total_volatile += region.size
+                volatile_regions.append(region)
+            elif region.category in ["data", "structure", "backup"]:
+                total_used += region.size
+
+    total_sram = SRAM_BANK_SIZE * SRAM_NUM_BANKS
+
+    output.append(f"Total SRAM: {total_sram:,} bytes ({SRAM_NUM_BANKS} banks × {SRAM_BANK_SIZE:,} bytes)")
+    output.append(f"Used by game: {total_used:,} bytes ({total_used / total_sram * 100:.1f}%)")
+    output.append(f"Safe for ROM hacking: {total_safe:,} bytes ({total_safe / total_sram * 100:.1f}%)")
+    output.append(f"Volatile scratch: {total_volatile:,} bytes ({total_volatile / total_sram * 100:.1f}%)")
+    output.append("")
+
+    output.append("⚠️  CRITICAL WARNINGS:")
+    output.append("-" * 80)
+    for region in volatile_regions:
+        output.append(f"• Bank {region.bank} ${region.gb_addr:04X}: {region.name}")
+        output.append(f"  VOLATILE - {region.description}")
+    output.append("")
+
+    output.append("✓ SAFE REGIONS FOR ROM HACKING:")
+    output.append("-" * 80)
+    output.append("These regions are NOT written by the game and can be used for custom data.")
+    output.append("")
+
+    # Group safe regions by bank
+    for bank in range(SRAM_NUM_BANKS):
+        bank_safe = [r for r in safe_regions if r.bank == bank]
+        if not bank_safe:
+            continue
+
+        output.append(f"Bank {bank}:")
+        for region in sorted(bank_safe, key=lambda r: r.start):
+            output.append(f"  • ${region.gb_addr:04X}-${region.gb_addr + region.size - 1:04X}  ({region.size:,} bytes)")
+            if region.description:
+                output.append(f"    {region.description}")
+        output.append("")
+
+    output.append("DETAILED BANK ANALYSIS:")
+    output.append("-" * 80)
+
+    for bank in range(SRAM_NUM_BANKS):
+        stats = parser.get_bank_stats(bank)
+        regions = parser.get_regions_by_bank(bank)
+
+        output.append(f"\nBank {bank} (${SRAM_BASE_ADDR:04X}-${SRAM_BASE_ADDR + SRAM_BANK_SIZE - 1:04X}):")
+        output.append(f"  Used: {stats['used']:>6,} bytes ({stats['used_pct']:5.1f}%)")
+        output.append(f"  Safe: {stats['safe']:>6,} bytes ({stats['safe_pct']:5.1f}%)")
+        output.append(f"  Volatile: {stats['scratch']:>6,} bytes ({stats['scratch_pct']:5.1f}%)")
+
+        # List all regions
+        output.append(f"  Regions:")
+        for region in sorted(regions, key=lambda r: r.start):
+            local_start = region.start % SRAM_BANK_SIZE
+            gb_addr = SRAM_BASE_ADDR + local_start
+
+            safety_marker = ""
+            if region.is_safe_for_romhacking:
+                safety_marker = " ✓ SAFE"
+            elif region.is_volatile:
+                safety_marker = " ⚠️  VOLATILE"
+
+            output.append(f"    ${gb_addr:04X}-${gb_addr + region.size - 1:04X}  {region.size:>5} bytes  [{region.category:>10}]{safety_marker}")
+            output.append(f"      {region.name}")
+
+    output.append("")
+    output.append("=" * 80)
+    output.append("RECOMMENDATIONS FOR AI ASSISTANTS:")
+    output.append("=" * 80)
+    output.append("")
+    output.append("When assisting with Pokémon Crystal ROM hacking:")
+    output.append("")
+    output.append("1. ONLY use regions marked as 'SAFE' above for adding new save data")
+    output.append("2. NEVER use 'sScratch' - it's constantly overwritten during gameplay")
+    output.append("3. Banks 0-2 have the most safe space available")
+    output.append("4. Bank 6-7 (Mobile data) are mostly unused internationally but NOT marked safe")
+    output.append("   because they may be referenced by code")
+    output.append("5. Always use OpenSRAM/CloseSRAM when accessing any SRAM in assembly code")
+    output.append("6. Check ram/sram.asm for the definitive SRAM layout")
+    output.append("")
+    output.append("Example assembly pattern for accessing SRAM:")
+    output.append("  ld a, BANK(sYourData)")
+    output.append("  call OpenSRAM")
+    output.append("  ; ... read/write SRAM here ...")
+    output.append("  call CloseSRAM")
+    output.append("")
+    output.append("=" * 80)
+
+    return "\n".join(output)
+
+
 def main():
     """Main entry point"""
-    root = tk.Tk()
-    app = SRAMVisualizerGUI(root)
-    root.mainloop()
+    # Parse command-line arguments
+    parser_args = argparse.ArgumentParser(
+        description="Pokémon Crystal SRAM Memory Map Visualizer",
+        epilog="Run without arguments to launch GUI, or use --report for text output"
+    )
+    parser_args.add_argument(
+        "--report",
+        action="store_true",
+        help="Output text-based safety report instead of launching GUI"
+    )
+
+    args = parser_args.parse_args()
+
+    # Create SRAM parser
+    sram_parser = SRAMParser()
+
+    if args.report:
+        # Output report to stdout for piping
+        print(generate_safety_report(sram_parser))
+    else:
+        # Launch GUI
+        root = tk.Tk()
+        app = SRAMVisualizerGUI(root)
+        root.mainloop()
 
 
 if __name__ == "__main__":

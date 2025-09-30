@@ -24,10 +24,8 @@ NuzlockeEncounterLog::
 	ld de, .TitleText
 	call PlaceString
 
-	; TEST: Display one hard-coded entry
-	hlcoord 1, 3
-	ld de, .TestText
-	call PlaceString
+	; Display encounters with area numbers
+	call .SimpleLoopTest
 
 	ld a, 1
 	ldh [hBGMapMode], a
@@ -50,8 +48,134 @@ NuzlockeEncounterLog::
 .TitleText:
 	db "NUZLOCKE LOG@"
 
-.TestText:
-	db "Area 1     BULBASAUR@"
+.SimpleLoopTest:
+	; Loop through all 128 indices and display up to 10 encounters
+	xor a
+	ld c, a ; index counter (0-127)
+	ld b, 0 ; display row counter
+
+.test_loop_start:
+	; Check if we've done all 128 indices
+	ld a, c
+	cp 128
+	jr nc, .test_loop_done
+
+	; Check if we've filled screen (max 10 entries)
+	ld a, b
+	cp 10
+	jr nc, .test_loop_done
+
+	; Check if this index has an encounter
+	call .CheckEncounterFlag
+	jr nc, .test_loop_next
+
+	; Check if species exists
+	call .GetSpeciesAtIndex
+	and a
+	jr z, .test_loop_next
+
+	; Display "Area X" at row (b + 3)
+	push bc
+	ld a, b
+	add 3  ; Start at row 3
+	ld d, a
+	hlcoord 1, 0
+	ld bc, SCREEN_WIDTH
+.test_find_row:
+	dec d
+	jr z, .test_row_found
+	add hl, bc
+	jr .test_find_row
+.test_row_found:
+	pop bc
+
+	; Write "Area " at current position
+	push bc
+	push hl
+	ld [hl], "A"
+	inc hl
+	ld [hl], "r"
+	inc hl
+	ld [hl], "e"
+	inc hl
+	ld [hl], "a"
+	inc hl
+	ld [hl], " "
+	inc hl
+
+	; Write index number (0-127, handle tens digit)
+	ld a, c
+	ld d, 0  ; tens digit counter
+.div_tens:
+	cp 10
+	jr c, .write_index
+	sub 10
+	inc d
+	jr .div_tens
+.write_index:
+	; d = tens, a = ones
+	ld e, a  ; save ones
+	ld a, d
+	and a
+	jr z, .test_skip_tens
+	add "0"
+	ld [hl], a
+	inc hl
+.test_skip_tens:
+	ld a, e
+	add "0"
+	ld [hl], a
+	inc hl
+	ld [hl], " "
+	inc hl
+	ld [hl], " "
+	inc hl
+
+	; Now get and display Pokemon name
+	pop hl
+	pop bc
+
+	; Get species for this index
+	push bc
+	push hl
+	call .GetSpeciesAtIndex
+	ld [wCurSpecies], a
+
+	; Get Pokemon name
+	ld a, [wCurSpecies]
+	ld [wNamedObjectIndex], a
+	call GetPokemonName
+
+	; Display name at current position + 11 chars (Area + space + number + spaces)
+	pop hl
+	ld bc, 11
+	add hl, bc
+	ld de, wStringBuffer1
+.test_copy_name:
+	ld a, [de]
+	cp "@"
+	jr z, .test_name_done
+	ld [hli], a
+	inc de
+	jr .test_copy_name
+.test_name_done:
+	pop bc
+
+	; Increment display counter
+	inc b
+
+.test_loop_next:
+	inc c
+	jp .test_loop_start
+
+.test_loop_done:
+	ret
+
+.Index1Text:
+	db "Index 1 found@"
+
+.Index3Text:
+	db "Index 3 found@"
 
 .DisplayEncounters:
 	; Iterate through array indices 0-127 (map numbers used as encounter IDs)

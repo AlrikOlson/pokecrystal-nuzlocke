@@ -115,9 +115,27 @@ The Nuzlocke functionality uses a "dirty data" architecture where gameplay write
 - `engine/menus/options_menu.asm` - OPT_NUZLOCKE and OPT_DUPES_CLAUSE options
 - `constants/pokemon_data_constants.asm:125` - CAUGHT_FALLEN_MASK flag definition
 
-**Debug Tool:**
+**Debug Tools:**
 - `nuzlocke_report.py` - Python script to inspect save data and show committed vs uncommitted state
   - Run: `python3 nuzlocke_report.py [path_to_sav]` (defaults to pokecrystal.sav)
+- `sram_gui_window.py` - Interactive SRAM memory map visualizer and safety analyzer
+  - **GUI Mode:** `uv run sram_gui_window.py` - Interactive visualization with 3 zoom levels
+  - **Report Mode:** `uv run sram_gui_window.py --report` - Text-based safety report for AI/developers
+  - The report identifies safe memory regions for ROM hacking and warns about volatile areas
+  - Use this to find available SRAM space before adding new save data features
+
+**Finding Safe SRAM Space:**
+When adding new persistent data to the game, first check for safe SRAM regions:
+```bash
+uv run sram_gui_window.py --report
+```
+This outputs:
+- Summary of available safe space across all 8 SRAM banks
+- Critical warnings about volatile regions (never use sScratch!)
+- Detailed list of safe regions with addresses and sizes
+- Recommendations for AI assistants working with SRAM
+
+Safe regions are memory that the game never writes to and can be repurposed for ROM hacking. The Nuzlocke implementation already uses some of this safe space in Bank 1.
 
 ### Important Patterns
 
