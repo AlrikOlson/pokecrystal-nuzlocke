@@ -298,12 +298,13 @@ PokeBallEffect:
 
 .no_dupes_clause:
 
-	; Get current map ID
+	; Get current map ID and convert to unique Nuzlocke index
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapSceneID ; Get unique map ID in 'c'
+	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
+	jp c, .skip_nuzlocke_check ; Skip if index overflowed
 
 	; Calculate byte and bit position for this map
 	ld a, c
@@ -357,15 +358,13 @@ PokeBallEffect:
 	push bc
 	push de
 
-	; Get the first encountered species for this route
-	ld a, [wMapNumber]
-	ld c, a
+	; Get the first encountered species for this route (convert to unique index)
 	ld a, [wMapGroup]
 	ld b, a
-	call GetMapSceneID ; Get map ID in 'c'
-	ld a, c
-	cp 128
-	jr nc, .no_first_species_stored ; High map IDs don't track first species
+	ld a, [wMapNumber]
+	ld c, a
+	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
+	jr c, .no_first_species_stored ; Skip if index overflowed
 	ld e, c
 	ld d, 0
 
@@ -3233,12 +3232,13 @@ SetNuzlockeCaughtFlag:
 	ret c ; It's shiny, don't set the flag
 .no_shiny_clause_flag:
 
-	; Get current map ID
+	; Get current map ID and convert to unique Nuzlocke index
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapSceneID ; This gets the unique map ID in 'c'
+	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
+	ret c ; Return if index overflowed
 
 	; Calculate byte offset (map_id / 8)
 	ld a, c

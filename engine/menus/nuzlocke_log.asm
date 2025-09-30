@@ -49,168 +49,325 @@ NuzlockeEncounterLog::
 	db "NUZLOCKE LOG@"
 
 .SimpleLoopTest:
-	; Loop through all 128 indices and display up to 10 encounters
+	; Iterate through SRAM indices 0-127 and display encounters
+	; This avoids the bank-switching problem
 	xor a
-	ld c, a ; index counter (0-127)
-	ld b, 0 ; display row counter
+	ld [wNuzlockeDisplayCount], a
 
-.test_loop_start:
-	; Check if we've done all 128 indices
+	ld c, 0 ; index counter
+
+.index_loop:
 	ld a, c
 	cp 128
-	jr nc, .test_loop_done
+	ret nc ; done with all indices
 
-	; Check if we've filled screen (max 10 entries)
-	ld a, b
-	cp 10
-	jr nc, .test_loop_done
-
-	; Check if this index has an encounter
+	; Check if this index has an encounter flag
 	call .CheckEncounterFlag
-	jr nc, .test_loop_next
+	jr nc, .next_index
 
 	; Check if species exists
 	call .GetSpeciesAtIndex
 	and a
-	jr z, .test_loop_next
+	jr z, .next_index
 
-	; Display "Area X" at row (b + 3)
+	; Display this encounter
 	push bc
-	ld a, b
-	add 3  ; Start at row 3
-	ld d, a
-	hlcoord 1, 0
-	ld bc, SCREEN_WIDTH
-.test_find_row:
-	dec d
-	jr z, .test_row_found
-	add hl, bc
-	jr .test_find_row
-.test_row_found:
+	call .DisplayGenericEncounter
 	pop bc
 
-	; Write "Area " at current position
-	push bc
-	push hl
-	ld [hl], "A"
-	inc hl
-	ld [hl], "r"
-	inc hl
-	ld [hl], "e"
-	inc hl
-	ld [hl], "a"
-	inc hl
-	ld [hl], " "
-	inc hl
-
-	; Write index number (0-127, handle tens digit)
-	ld a, c
-	ld d, 0  ; tens digit counter
-.div_tens:
+	; Increment display count
+	ld a, [wNuzlockeDisplayCount]
+	inc a
+	ld [wNuzlockeDisplayCount], a
 	cp 10
-	jr c, .write_index
-	sub 10
-	inc d
-	jr .div_tens
-.write_index:
-	; d = tens, a = ones
-	ld e, a  ; save ones
-	ld a, d
-	and a
-	jr z, .test_skip_tens
-	add "0"
-	ld [hl], a
+	ret nc ; screen full
+
+.next_index:
+	inc c
+	jr .index_loop
+
+.SimpleLoopTest_OLD:
+	; Iterate through MapScenes table and display encounters
+	; This approach works because GetMapIndexForNuzlocke prioritizes MapScenes entries
+
+	xor a
+	ld [wNuzlockeDisplayCount], a ; display row counter
+
+	; Switch to MapScenes bank
+	ldh a, [hROMBank]
+	push af
+	ld a, BANK(MapScenes)
+	rst Bankswitch
+
+	ld hl, MapScenes
+	xor a
+	ld [wNuzlockeMapIndex], a ; scene index counter
+
+.scene_loop_start:
+	; Check if we hit terminator
+	ld a, [hli]
+	cp $ff
+	jr z, .scenes_done
+
+	; Save map group
+	ld d, a
+	; Get map number
+	ld a, [hli]
+	ld e, a
+	; Skip WRAM pointer (2 bytes)
 	inc hl
-.test_skip_tens:
-	ld a, e
-	add "0"
-	ld [hl], a
-	inc hl
-	ld [hl], " "
-	inc hl
-	ld [hl], " "
 	inc hl
 
-	; Now get and display Pokemon name
-	pop hl
-	pop bc
+	; Check if we've filled screen (max 10 entries)
+	ld a, [wNuzlockeDisplayCount]
+	cp 10
+	jr nc, .scenes_done
 
-	; Get species for this index
-	push bc
+	; Save HL (MapScenes pointer)
 	push hl
+
+	; Convert this map to Nuzlocke index
+	ld a, d
+	ld b, a
+	ld a, e
+	ld c, a
+	call GetMapIndexForNuzlocke
+	jr c, .next_scene ; Skip if overflow
+
+	; Check if this index has an encounter
+	push bc
+	push de
+	call .CheckEncounterFlag
+	pop de
+	pop bc
+	jr nc, .next_scene
+
+	; Check if species exists
+	push bc
+	push de
 	call .GetSpeciesAtIndex
-	ld [wCurSpecies], a
+	pop de
+	pop bc
+	and a
+	jr z, .next_scene
 
-	; Get Pokemon name
-	ld a, [wCurSpecies]
-	ld [wNamedObjectIndex], a
-	call GetPokemonName
-
-	; Display name at current position + 11 chars (Area + space + number + spaces)
-	pop hl
-	ld bc, 11
-	add hl, bc
-	ld de, wStringBuffer1
-.test_copy_name:
-	ld a, [de]
-	cp "@"
-	jr z, .test_name_done
-	ld [hli], a
-	inc de
-	jr .test_copy_name
-.test_name_done:
+	; We have an encounter! Display it
+	push bc
+	push de
+	call .DisplayEncounterForMap ; d=group, e=number
+	pop de
 	pop bc
 
 	; Increment display counter
-	inc b
+	ld a, [wNuzlockeDisplayCount]
+	inc a
+	ld [wNuzlockeDisplayCount], a
 
-.test_loop_next:
-	inc c
-	jp .test_loop_start
+.next_scene:
+	; Restore HL and increment scene index
+	pop hl
+	ld a, [wNuzlockeMapIndex]
+	inc a
+	ld [wNuzlockeMapIndex], a
+	jr .scene_loop_start
 
-.test_loop_done:
+.scenes_done:
+	; Restore ROM bank
+	pop af
+	rst Bankswitch
 	ret
 
-.Index1Text:
-	db "Index 1 found@"
-
-.Index3Text:
-	db "Index 3 found@"
-
-.DisplayEncounters:
-	; Iterate through array indices 0-127 (map numbers used as encounter IDs)
-	xor a
-	ld c, a ; map number / array index counter
-	ld b, 0 ; display count
-
-.encounter_loop
+.DisplayEncounterForMap:
+	; Input: d = map group, e = map number, c = index
+	; Display encounter at current row
+	ld a, d
+	ld [wNuzlockeCurrentMapGroup], a
+	ld a, e
+	ld [wNuzlockeCurrentMapNumber], a
 	ld a, c
-	cp 128
-	jr nc, .done_all ; done with all 128 possible indices
+	ld [wNuzlockeMapIndex], a
 
-	; Check if this index has an encounter flag set
-	call .CheckEncounterFlag
-	jr nc, .next_encounter
-
-	; Check if there's a species stored at this index
+	; Get species for this index
 	call .GetSpeciesAtIndex
-	and a
-	jr z, .next_encounter ; skip if no species
+	ld [wCurSpecies], a
 
-	; We have an encounter, display it
-	call .DisplayEncounterEntry ; This increments b
+	; Calculate screen position based on display count
+	ld a, [wNuzlockeDisplayCount]
+	add 3
+	ld d, a
+	hlcoord 1, 0
+	ld bc, SCREEN_WIDTH
+.display_find_row:
+	dec d
+	jr z, .display_row_found
+	add hl, bc
+	jr .display_find_row
+.display_row_found:
 
-	; Check if we've filled the screen (max 10 entries)
-	ld a, b
+	; Get landmark name for this map
+	push hl
+	ld a, [wNuzlockeCurrentMapGroup]
+	ld b, a
+	ld a, [wNuzlockeCurrentMapNumber]
+	ld c, a
+	call GetWorldMapLocation
+	ld e, a
+	call GetLandmarkName
+
+	; Display location name (10 chars max)
+	pop hl
+	push hl
+	ld de, wStringBuffer1
+	ld b, 10
+.display_copy_name:
+	ld a, [de]
+	cp "@"
+	jr z, .display_name_done
+	ld [hli], a
+	inc de
+	dec b
+	jr nz, .display_copy_name
+.display_name_done:
+	ld a, " "
+.display_pad_name:
+	dec b
+	jr c, .display_species_position
+	ld [hli], a
+	jr .display_pad_name
+
+.display_species_position:
+	pop hl
+	ld bc, 11
+	add hl, bc
+
+	; Display species name
+	ld a, [wCurSpecies]
+	ld [wNamedObjectIndex], a
+	call GetPokemonName
+	ld de, wStringBuffer1
+.display_copy_species:
+	ld a, [de]
+	cp "@"
+	ret z
+	ld [hli], a
+	inc de
+	jr .display_copy_species
+
+.DisplayGenericEncounter:
+	; Input: c = index
+	; Tries to get proper route name, falls back to "Area XX" for hashed indices
+	ld a, c
+	ld [wNuzlockeMapIndex], a
+
+	; Get species
+	call .GetSpeciesAtIndex
+	ld [wCurSpecies], a
+
+	; Calculate screen row
+	ld a, [wNuzlockeDisplayCount]
+	add 3
+	ld d, a
+	hlcoord 1, 0
+	ld bc, SCREEN_WIDTH
+.generic_find_row:
+	dec d
+	jr z, .generic_row_found
+	add hl, bc
+	jr .generic_find_row
+.generic_row_found:
+
+	; Save screen position
+	push hl
+
+	; Try to get map from index (works for 0-79)
+	ld a, [wNuzlockeMapIndex]
+	ld c, a
+	call GetMapByNuzlockeIndex
+	jr c, .use_generic_name ; carry set = hashed index, can't reverse
+
+	; Got map, get landmark name
+	call GetWorldMapLocation
+	ld e, a
+	call GetLandmarkName
+	jr .display_name
+
+.use_generic_name:
+	; Build "Area XX" string in wStringBuffer1
+	ld hl, wStringBuffer1
+	ld a, "A"
+	ld [hli], a
+	ld a, "r"
+	ld [hli], a
+	ld a, "e"
+	ld [hli], a
+	ld a, "a"
+	ld [hli], a
+	ld a, " "
+	ld [hli], a
+
+	; Convert index to decimal
+	ld a, [wNuzlockeMapIndex]
+	ld d, 0
+.generic_div_loop:
 	cp 10
-	jr nc, .done_all
+	jr c, .generic_write_digit
+	sub 10
+	inc d
+	jr .generic_div_loop
+.generic_write_digit:
+	ld e, a
+	ld a, d
+	and a
+	jr z, .generic_skip_tens
+	add "0"
+	ld [hli], a
+.generic_skip_tens:
+	ld a, e
+	add "0"
+	ld [hli], a
+	ld a, "@"
+	ld [hl], a
 
-.next_encounter
-	inc c
-	jr .encounter_loop
+.display_name:
 
-.done_all
-	ret
+	; Display area name
+	pop hl
+	push hl
+	ld de, wStringBuffer1
+	ld b, 10
+.generic_copy_area:
+	ld a, [de]
+	cp "@"
+	jr z, .generic_area_done
+	ld [hli], a
+	inc de
+	dec b
+	jr nz, .generic_copy_area
+.generic_area_done:
+	ld a, " "
+.generic_pad_area:
+	dec b
+	jr c, .generic_species_pos
+	ld [hli], a
+	jr .generic_pad_area
+
+.generic_species_pos:
+	pop hl
+	ld bc, 11
+	add hl, bc
+
+	; Display species name
+	ld a, [wCurSpecies]
+	ld [wNamedObjectIndex], a
+	call GetPokemonName
+	ld de, wStringBuffer1
+.generic_copy_species:
+	ld a, [de]
+	cp "@"
+	ret z
+	ld [hli], a
+	inc de
+	jr .generic_copy_species
 
 .CheckEncounterFlag:
 	; Input: c = map number / array index
@@ -293,183 +450,3 @@ NuzlockeEncounterLog::
 	pop bc
 	ret
 
-.DisplayEncounterEntry:
-	; Input: b = display count, c = map number (array index)
-	; Output: b incremented if displayed
-	; Save b and c to memory to avoid stack issues
-	ld a, b
-	ld [wNuzlockeDisplayCount], a
-	ld a, c
-	ld [wNuzlockeMapIndex], a
-
-	; Get species at this index (already checked, but get it again)
-	call .GetSpeciesAtIndex
-	ld [wCurSpecies], a
-
-	; Get map from MapScenes by index
-	ld a, [wNuzlockeMapIndex]
-	ld c, a
-	call .GetMapBySceneIndex
-	jr c, .use_generic_name ; not found, use generic
-
-	; de has map group/number, get landmark
-	ld b, d
-	ld c, e
-	call GetWorldMapLocation
-	ld e, a
-	call GetLandmarkName
-	jr .display_it
-
-.use_generic_name
-	; Create generic name like "Area XX"
-	ld hl, wStringBuffer1
-	ld a, "A"
-	ld [hli], a
-	ld a, "r"
-	ld [hli], a
-	ld a, "e"
-	ld [hli], a
-	ld a, "a"
-	ld [hli], a
-	ld a, " "
-	ld [hli], a
-
-	; Convert map number to decimal
-	ld a, [wNuzlockeMapIndex]
-	; Simple decimal conversion for 0-127
-	ld d, 0
-.div_loop
-	cp 10
-	jr c, .write_digit
-	sub 10
-	inc d
-	jr .div_loop
-.write_digit
-	; d = tens, a = ones
-	ld e, a  ; Save ones in e
-	ld a, d  ; Load tens
-	and a
-	jr z, .skip_tens
-	add "0"
-	ld [hli], a
-.skip_tens
-	ld a, e  ; Load ones
-	add "0"
-	ld [hli], a
-	ld a, "@"
-	ld [hl], a
-
-.display_it
-	; Calculate screen position based on display count
-	ld a, [wNuzlockeDisplayCount]
-	add 3
-	ld d, a
-	hlcoord 1, 0
-	ld bc, SCREEN_WIDTH
-.find_row
-	dec d
-	jr z, .row_found
-	add hl, bc
-	jr .find_row
-.row_found
-
-	; Display location name (10 chars)
-	push hl
-	ld de, wStringBuffer1
-	ld b, 10
-.copy_name
-	ld a, [de]
-	cp "@"
-	jr z, .name_done
-	ld [hli], a
-	inc de
-	dec b
-	jr nz, .copy_name
-.name_done
-	ld a, " "
-.pad_name
-	dec b
-	jr c, .species_position
-	ld [hli], a
-	jr .pad_name
-
-.species_position
-	pop hl
-	ld bc, 11
-	add hl, bc
-
-	; Display species name
-	ld a, [wCurSpecies]
-	ld [wNamedObjectIndex], a
-	call GetPokemonName
-	ld de, wStringBuffer1
-	ld b, 7
-.copy_species
-	ld a, [de]
-	cp "@"
-	jr z, .done_display
-	ld [hli], a
-	inc de
-	dec b
-	jr nz, .copy_species
-
-.done_display
-	; Increment display count and return
-	ld a, [wNuzlockeDisplayCount]
-	inc a
-	ld b, a
-	ld a, [wNuzlockeMapIndex]
-	ld c, a
-	ret
-
-.GetMapBySceneIndex:
-	; Input: c = scene index (0-127)
-	; Output: d = map group, e = map number, carry if index out of bounds
-	; Gets the map at position c in MapScenes table
-	push hl
-	push bc
-
-	; Save current ROM bank and switch to MapScenes bank
-	ldh a, [hROMBank]
-	push af
-	ld a, BANK(MapScenes)
-	rst Bankswitch
-
-	; Each MapScenes entry is 4 bytes: group, number, wram_addr_low, wram_addr_high
-	ld a, c
-	add a ; x2
-	add a ; x4
-	jr c, .out_of_bounds ; overflow
-	ld l, a
-	ld h, 0
-
-	ld bc, MapScenes
-	add hl, bc
-
-	; Check for terminator
-	ld a, [hli]
-	cp $ff
-	jr z, .out_of_bounds
-
-	ld d, a ; map group
-	ld a, [hl]
-	ld e, a ; map number
-
-	; Restore ROM bank
-	pop af
-	rst Bankswitch
-
-	pop bc
-	pop hl
-	and a ; clear carry
-	ret
-
-.out_of_bounds
-	; Restore ROM bank
-	pop af
-	rst Bankswitch
-
-	pop bc
-	pop hl
-	scf
-	ret

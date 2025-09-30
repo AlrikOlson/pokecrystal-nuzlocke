@@ -9191,21 +9191,20 @@ CheckAndSetNuzlockeEncounter:
 	and a
 	ret z ; Haven't received Pokéballs yet, don't track
 
-	; Get current map ID
+	; Get current map ID and convert to unique Nuzlocke index
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapSceneID ; This gets the unique map ID in 'c'
+	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
+	jr c, .skip_first_species_high_map ; Skip if index overflowed
 
-	; Save map ID on stack for later use
+	; Save index on stack for later use
 	ld a, c
-	push af ; Save map ID
+	push af ; Save index
 
-	; Only store the first species encountered (for first 128 maps)
+	; Only store the first species encountered
 	; We check if species is already stored to avoid overwriting
-	cp 128
-	jr nc, .skip_first_species_high_map ; Skip if map ID >= 128
 
 	ld e, a
 	ld d, 0
@@ -9255,12 +9254,13 @@ SetNuzlockeEncounterFlag:
 	and a
 	ret z ; Haven't received Pokéballs yet
 
-	; Get current map ID
+	; Get current map ID and convert to unique Nuzlocke index
 	ld a, [wMapGroup]
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapSceneID ; Get map ID in 'c'
+	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
+	ret c ; Return if index overflowed
 
 	; Calculate byte and bit position
 	ld a, c
@@ -9312,4 +9312,121 @@ SetNuzlockeEncounterFlag:
 
 .already_set:
 	call CloseSRAM
+	ret
+
+GetMapIndexForNuzlocke:
+; Get a unique index (0-127) for the current map for Nuzlocke tracking
+; Input: b = map group, c = map number
+; Output: c = unique index (0-127), carry set if overflow/invalid
+; Preserves: de, hl (but NOT b!)
+	push hl
+	push de
+
+	; Save map group and number
+	ld d, b  ; d = map group
+	ld e, c  ; e = map number
+
+	; First, search MapScenes table for this map
+	; If found, return its position (0-79)
+	ldh a, [hROMBank]
+	push af
+	ld a, BANK(MapScenes)
+	rst Bankswitch
+
+	ld hl, MapScenes
+	ld c, 0  ; c = index counter
+.search_loop:
+	ld a, [hli]  ; map group or terminator
+	cp $ff
+	jr z, .not_in_scenes  ; Not found, use computed index
+
+	; Check if group matches
+	cp d
+	jr nz, .next_scene
+
+	; Group matches, check number
+	ld a, [hl]
+	cp e
+	jr z, .found_in_scenes  ; Found it!
+
+.next_scene:
+	; Skip to next entry (4 bytes total, already read 1)
+	inc hl
+	inc hl
+	inc hl
+	inc c
+	jr .search_loop
+
+.found_in_scenes:
+	; c contains the computed index
+	; Save it to b before we restore ROM bank
+	ld b, c  ; b = computed index
+
+	; Restore ROM bank
+	pop af
+	rst Bankswitch
+
+	; Restore registers
+	pop de
+	pop hl
+
+	; Return computed index in c
+	ld c, b
+	and a    ; clear carry
+	ret
+
+.not_in_scenes:
+	; Map not in scenes, compute hash index (80-127)
+	; Formula: 80 + (((group-1) * 37 + number) mod 48)
+	pop af
+	rst Bankswitch
+
+	; d = group, e = number
+	ld a, d
+	dec a  ; group - 1
+	ld l, a
+
+	; Multiply by 37: a = a * 37 = a * 32 + a * 4 + a
+	ld h, 0
+	add hl, hl  ; * 2
+	add hl, hl  ; * 4
+	ld b, h
+	ld c, l  ; bc = (group-1) * 4
+	add hl, hl  ; * 8
+	add hl, hl  ; * 16
+	add hl, hl  ; * 32
+	add hl, bc  ; hl = (group-1) * 36
+	ld a, l
+	add d
+	dec a  ; + (group-1) = (group-1) * 37
+
+	; Add map number
+	add e
+
+	; Modulo 48: repeatedly subtract 48 until < 48
+.mod_loop:
+	cp 48
+	jr c, .mod_done
+	sub 48
+	jr .mod_loop
+.mod_done:
+
+	; Add 80 to get final index
+	add 80
+	ld c, a
+
+	; Check if >= 128 (overflow)
+	cp 128
+	jr nc, .overflow
+
+	; c already has computed index
+	pop de
+	pop hl
+	and a  ; clear carry
+	ret
+
+.overflow:
+	pop de
+	pop hl
+	scf  ; set carry to indicate error
 	ret

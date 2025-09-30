@@ -1508,6 +1508,8 @@ wNamedObjectType:: db
 ; Nuzlocke log temporary variables
 wNuzlockeDisplayCount:: db
 wNuzlockeMapIndex:: db
+wNuzlockeCurrentMapGroup:: db
+wNuzlockeCurrentMapNumber:: db
 
 wJumptableIndex::
 wBattleTowerBattleEnded::

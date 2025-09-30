@@ -2301,3 +2301,62 @@ rept 16
 	nop
 endr
 	ret
+
+GetMapByNuzlockeIndex::
+; Input: c = Nuzlocke index (0-127)
+; Output: b = map group, c = map number, carry if index >=80 or out of bounds
+; This function is in HOME bank so it can safely switch to MapScenes bank
+; Indices 0-79 are MapScenes positions (reversible)
+; Indices 80-127 are hashed (not reversible, returns carry)
+	push hl
+	push de
+
+	; Check if index >= 80 (hashed, not reversible)
+	ld a, c
+	cp 80
+	jr nc, .hashed_index
+
+	; Switch to MapScenes bank
+	ldh a, [hROMBank]
+	push af
+	ld a, BANK(MapScenes)
+	rst Bankswitch
+
+	; Calculate offset: index * 4
+	ld a, c
+	add a ; x2
+	add a ; x4
+	jr c, .out_of_bounds
+	ld l, a
+	ld h, 0
+
+	ld de, MapScenes
+	add hl, de
+
+	; Read map group and number
+	ld a, [hli]
+	cp $ff
+	jr z, .out_of_bounds
+
+	ld b, a ; map group
+	ld a, [hl]
+	ld c, a ; map number
+
+	; Restore bank
+	pop af
+	rst Bankswitch
+
+	pop de
+	pop hl
+	and a ; clear carry
+	ret
+
+.out_of_bounds:
+	; Restore bank
+	pop af
+	rst Bankswitch
+.hashed_index:
+	pop de
+	pop hl
+	scf ; set carry to indicate failure
+	ret
