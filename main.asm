@@ -461,6 +461,7 @@ INCLUDE "engine/pokemon/bills_pc.asm"
 SECTION "bank39", ROMX
 
 INCLUDE "engine/menus/options_menu.asm"
+INCLUDE "engine/menus/nuzlocke_log.asm"
 INCLUDE "engine/movie/splash.asm"
 INCLUDE "engine/movie/intro.asm"
 

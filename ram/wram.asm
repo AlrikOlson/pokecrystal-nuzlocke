@@ -1505,7 +1505,9 @@ wCurSpecies:: db
 
 wNamedObjectType:: db
 
-	ds 1
+; Nuzlocke log temporary variables
+wNuzlockeDisplayCount:: db
+wNuzlockeMapIndex:: db
 
 wJumptableIndex::
 wBattleTowerBattleEnded::

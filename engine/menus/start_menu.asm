@@ -9,6 +9,7 @@
 	const STARTMENUITEM_EXIT     ; 6
 	const STARTMENUITEM_POKEGEAR ; 7
 	const STARTMENUITEM_QUIT     ; 8
+	const STARTMENUITEM_NUZLOCKE_LOG ; 9
 
 StartMenu::
 	call ClearWindowData
@@ -185,6 +186,7 @@ StartMenu::
 	dw StartMenu_Exit,     .ExitString,     .ExitDesc
 	dw StartMenu_Pokegear, .PokegearString, .PokegearDesc
 	dw StartMenu_Quit,     .QuitString,     .QuitDesc
+	dw StartMenu_NuzlockeLog, .NuzlockeLogString, .NuzlockeLogDesc
 
 .PokedexString:  db "#DEX@"
 .PartyString:    db "#MON@"
@@ -195,6 +197,7 @@ StartMenu::
 .ExitString:     db "EXIT@"
 .PokegearString: db "<POKE>GEAR@"
 .QuitString:     db "QUIT@"
+.NuzlockeLogString: db "LOG@"
 
 .PokedexDesc:
 	db   "#MON"
@@ -231,6 +234,10 @@ StartMenu::
 .QuitDesc:
 	db   "Quit and"
 	next "be judged.@"
+
+.NuzlockeLogDesc:
+	db   "Encounter"
+	next "history@"
 
 .OpenMenu:
 	ld a, [wMenuSelection]
@@ -322,6 +329,14 @@ endr
 
 	ld a, STARTMENUITEM_STATUS
 	call .AppendMenuList
+
+	; Add Nuzlocke Log if Nuzlocke mode is enabled
+	ld a, [wOptions2]
+	bit NUZLOCKE_MODE_F, a
+	jr z, .no_nuzlocke_log
+	ld a, STARTMENUITEM_NUZLOCKE_LOG
+	call .AppendMenuList
+.no_nuzlocke_log
 
 	ld a, [wLinkMode]
 	and a
@@ -539,4 +554,13 @@ StartMenu_Pokemon:
 	push af
 	call ExitAllMenus
 	pop af
+	ret
+
+StartMenu_NuzlockeLog:
+; Display Nuzlocke encounter log
+
+	call FadeToMenu
+	farcall NuzlockeEncounterLog
+	call CloseSubmenu
+	ld a, 0
 	ret
