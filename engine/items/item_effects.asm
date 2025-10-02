@@ -268,16 +268,12 @@ PokeBallEffect:
 	dec b
 	jr nz, .shift_dupe_loop
 .got_dupe_mask:
+	ld b, a ; Save mask BEFORE checking Saved section
 	and [hl]
 	jr nz, .already_caught_in_saved
 
 	; Not in Saved, check Temp section
-	ld b, a ; Save mask
-	ld a, c
-	and %00000111 ; Recalculate bit position
-	ld c, a
-	ld a, b ; Restore mask
-
+	ld a, b ; Restore the mask
 	ld hl, sCaughtSpeciesFlags_Temp
 	add hl, de
 	and [hl]
@@ -285,10 +281,12 @@ PokeBallEffect:
 	call CloseSRAM
 	pop af
 	jr z, .no_dupes_clause ; Species not caught yet, allow
+	jr .already_caught_show_error ; Found in Temp, SRAM already closed
 
 .already_caught_in_saved:
 	call CloseSRAM
 
+.already_caught_show_error:
 	; Species already caught, show error
 	ld hl, AlreadyCaughtSpeciesText
 	call PrintText
@@ -303,8 +301,7 @@ PokeBallEffect:
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
-	jp c, .skip_nuzlocke_check ; Skip if index overflowed
+	farcall GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
 
 	; Calculate byte and bit position for this map
 	ld a, c
@@ -344,11 +341,11 @@ PokeBallEffect:
 	inc b
 	dec b
 	jr z, .got_mask
-.shift_loop
+.shift_loop:
 	add a, a
 	dec b
 	jr nz, .shift_loop
-.got_mask
+.got_mask:
 
 	; Check if bit is set (already caught on this route)
 	and c
@@ -363,8 +360,7 @@ PokeBallEffect:
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
-	jr c, .no_first_species_stored ; Skip if index overflowed
+	farcall GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
 	ld e, c
 	ld d, 0
 
@@ -431,10 +427,7 @@ PokeBallEffect:
 	ld c, a
 	ld a, [wMapGroup]
 	ld b, a
-	call GetMapSceneID ; Get map ID in 'c'
-	ld a, c
-	cp 128
-	jr nc, .generic_already_encountered ; Skip check if map ID >= 128
+	farcall GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
 	ld e, c
 	ld d, 0
 
@@ -3237,8 +3230,7 @@ SetNuzlockeCaughtFlag:
 	ld b, a
 	ld a, [wMapNumber]
 	ld c, a
-	call GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
-	ret c ; Return if index overflowed
+	farcall GetMapIndexForNuzlocke ; Returns unique index (0-127) in c
 
 	; Calculate byte offset (map_id / 8)
 	ld a, c

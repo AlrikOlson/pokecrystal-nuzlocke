@@ -131,8 +131,7 @@ NuzlockeEncounterLog::
 	ld b, a
 	ld a, e
 	ld c, a
-	call GetMapIndexForNuzlocke
-	jr c, .next_scene ; Skip if overflow
+	farcall GetMapIndexForNuzlocke
 
 	; Check if this index has an encounter
 	push bc

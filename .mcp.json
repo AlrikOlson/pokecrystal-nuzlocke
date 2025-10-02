@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "sameboy": {
+      "type": "stdio",
+      "command": "dotnet",
+      "args": [
+        "run",
+        "--project",
+        "/home/olson/Code/Pokemon/SameBoy/SameBoyMcpServer"
+      ],
+      "env": {}
+    }
+  }
+}
